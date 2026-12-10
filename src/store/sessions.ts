@@ -10,9 +10,11 @@ import { removeLeftoverTemps, writeFileAtomicSync } from "./atomic-write.ts";
 export type SessionKind = "teaching" | "practice";
 export type SessionPhase = "probing" | "planning" | "teaching" | "practicing";
 
+export type QuestionToolName = "probe" | "recall" | "quiz" | "explain" | "ask_user_question";
+
 export interface PendingQuestionState {
 	id: string;
-	tool: "probe" | "recall" | "quiz" | "explain";
+	tool: QuestionToolName;
 	phase: "probe" | "teach";
 	nodeId?: string;
 	data: QuestionData;
@@ -20,8 +22,10 @@ export interface PendingQuestionState {
 
 export interface AnsweredQuestionRecord {
 	id: string;
-	tool: "probe" | "recall" | "quiz" | "explain";
+	tool: QuestionToolName;
+	phase?: "probe" | "teach";
 	nodeId?: string;
+	questionData?: QuestionData;
 	answer: QuestionAnswerData;
 }
 
@@ -51,6 +55,7 @@ export interface ConcludedProblemRecord {
 	rung: "R0" | "R1" | "R2" | "R3" | "R4" | "R5" | null;
 	missClass: "cue" | "discrimination" | "execution" | "careless" | "structural" | null;
 	retest: boolean;
+	attempts?: ActiveProblemState["attempts"];
 	concludedAt: string;
 }
 

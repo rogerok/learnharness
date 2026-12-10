@@ -11,6 +11,24 @@ const UI_DEST = path.join(DIST, "ui");
 fs.rmSync(DIST, { recursive: true, force: true });
 fs.mkdirSync(UI_DEST, { recursive: true });
 
+function buildInlineKatexCss() {
+	const katexDist = path.join(ROOT, "node_modules", "katex", "dist");
+	const rawCss = fs.readFileSync(path.join(katexDist, "katex.min.css"), "utf-8");
+	const fontsDir = path.join(katexDist, "fonts");
+	const fontCache = new Map();
+	const fontFaceSrcRe =
+		/src:url\(fonts\/([^)]+\.woff2)\)\s*format\("woff2"\)(?:,url\(fonts\/[^)]+\.woff\)\s*format\("woff"\))?(?:,url\(fonts\/[^)]+\.ttf\)\s*format\("truetype"\))?/g;
+	return rawCss.replace(fontFaceSrcRe, (_match, fileName) => {
+		let b64 = fontCache.get(fileName);
+		if (!b64) {
+			const buf = fs.readFileSync(path.join(fontsDir, fileName));
+			b64 = buf.toString("base64");
+			fontCache.set(fileName, b64);
+		}
+		return `src:url("data:font/woff2;base64,${b64}") format("woff2")`;
+	});
+}
+
 await esbuild.build({
 	entryPoints: [path.join(ROOT, "src", "mcp", "index.ts")],
 	bundle: true,
@@ -25,6 +43,8 @@ await esbuild.build({
 	sourcemap: false,
 	logLevel: "info",
 });
+
+const katexCss = buildInlineKatexCss().replace(/<\/style>/gi, "<\\/style>");
 
 const uiViews = [
 	{ entry: "question-card.ts", out: "question-card.html", title: "LearnHarness Question" },
@@ -51,6 +71,7 @@ for (const view of uiViews) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${view.title}</title>
+  <style id="katex-css">${katexCss}</style>
 </head>
 <body>
   <div id="root"></div>

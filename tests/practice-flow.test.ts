@@ -9,7 +9,7 @@ import { mergeFindings } from "../src/core/graph.ts";
 import { createServerContext } from "../src/mcp/context.ts";
 import { createLearnHarnessMcpServer } from "../src/mcp/server.ts";
 
-test("practice flow hides modelSolution until conclude and validates targets", async () => {
+test("practice flow hides modelSolution until conclude, auto-dismisses stale problem, and hydrates via session_get_item", async () => {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-practice-test-"));
 	const ctx = createServerContext(dir);
 	const { server } = createLearnHarnessMcpServer(ctx);
@@ -70,32 +70,55 @@ test("practice flow hides modelSolution until conclude and validates targets", a
 		});
 		assert.notEqual(poseRes.isError, true);
 		assert.equal(JSON.stringify(poseRes).includes("SECRET_SOLUTION_123"), false);
+		const firstProblemId = (poseRes.structuredContent as { problemId: string }).problemId;
 
-		// Cannot pose second problem while one is active
+		// Hydrate active problem: no modelSolution leak, targetNames resolved
+		const hydrateActive = await client.callTool({
+			name: "session_get_item",
+			arguments: { sessionId, problemId: firstProblemId },
+		});
+		const activeSc = hydrateActive.structuredContent as {
+			status: string;
+			modelSolution?: string;
+			targetNames?: Array<{ id: string; name: string }>;
+		};
+		assert.equal(activeSc.status, "active");
+		assert.equal(activeSc.modelSolution, undefined);
+		assert.equal(activeSc.targetNames?.[0]?.name, "Chain rule");
+
+		// Posing second problem while first is active auto-dismisses the first
 		const secondPose = await client.callTool({
 			name: "problem",
 			arguments: {
 				sessionId,
-				statement: "Another problem",
+				statement: "Differentiate $\\cos(3x)$.",
 				mode: "recall",
-				modelSolution: "sol",
+				target: ["Chain rule"],
+				modelSolution: "SECRET_SOLUTION_456",
 			},
 		});
-		assert.equal(secondPose.isError, true);
+		assert.notEqual(secondPose.isError, true);
+		const secondProblemId = (secondPose.structuredContent as { problemId: string }).problemId;
 
-		// Record attempt
+		const hydrateFirst = await client.callTool({
+			name: "session_get_item",
+			arguments: { sessionId, problemId: firstProblemId },
+		});
+		assert.equal((hydrateFirst.structuredContent as { outcome: string }).outcome, "dismissed");
+
+		// Record attempt on second problem
 		const attemptRes = await client.callTool({
 			name: "submit_attempt",
 			arguments: {
 				sessionId,
-				thinking: "Outer derivative is cos, inner is 2x.",
-				claimedAnswer: "2x cos(x^2)",
+				thinking: "Outer derivative is -sin(3x), inner is 3.",
+				claimedAnswer: "-3 sin(3x)",
 			},
 		});
 		assert.notEqual(attemptRes.isError, true);
 		assert.equal((attemptRes.structuredContent as { attempts: unknown[] }).attempts.length, 1);
 
-		// Conclude reveals modelSolution verbatim
+		// Conclude reveals modelSolution verbatim and preserves attempts
 		const concludeRes = await client.callTool({
 			name: "conclude",
 			arguments: {
@@ -108,7 +131,23 @@ test("practice flow hides modelSolution until conclude and validates targets", a
 			},
 		});
 		assert.notEqual(concludeRes.isError, true);
-		assert.equal((concludeRes.structuredContent as { modelSolution: string }).modelSolution, "SECRET_SOLUTION_123");
+		assert.equal((concludeRes.structuredContent as { modelSolution: string }).modelSolution, "SECRET_SOLUTION_456");
+
+		// Hydrate concluded problem via session_get_item
+		const hydrateConcluded = await client.callTool({
+			name: "session_get_item",
+			arguments: { sessionId, problemId: secondProblemId },
+		});
+		const concSc = hydrateConcluded.structuredContent as {
+			status: string;
+			modelSolution: string;
+			attempts: unknown[];
+			targetNames: Array<{ id: string; name: string }>;
+		};
+		assert.equal(concSc.status, "concluded");
+		assert.equal(concSc.modelSolution, "SECRET_SOLUTION_456");
+		assert.equal(concSc.attempts.length, 1);
+		assert.equal(concSc.targetNames[0]?.name, "Chain rule");
 	} finally {
 		await client.close();
 		await server.close();

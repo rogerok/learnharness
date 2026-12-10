@@ -3,7 +3,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { chunkNotes, readAndPrepareNotesFile, sourceIdForPath } from "../src/import/notes.ts";
+import { createServerContext } from "../src/mcp/context.ts";
+import { createLearnHarnessMcpServer } from "../src/mcp/server.ts";
 
 /** Build a tiny valid single-page PDF in memory with readable text. */
 function makeMinimalPdf(text: string): Buffer {
@@ -61,5 +65,80 @@ test("notes import chunks markdown, rejects unsupported/binary files, and extrac
 		assert.ok(pdfPrepared.notice?.includes("Scanned pages"));
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("MCP notes_prepare_import returns compact manifest, notes_get_chunk refreshes digest, and notes_read_pdf_pages reads PDF", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-notes-mcp-"));
+	const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-notes-data-"));
+	const ctx = createServerContext(dataDir);
+	const { server } = createLearnHarnessMcpServer(ctx);
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "notes-mcp-test", version: "1.0.0" });
+	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+	try {
+		const mdPath = path.join(dir, "long-notes.md");
+		const bigContent = "# Chapter 1\n\nEvery convergent sequence is bounded.\n".repeat(120);
+		fs.writeFileSync(mdPath, bigContent, "utf-8");
+
+		const prep = await client.callTool({
+			name: "notes_prepare_import",
+			arguments: { filePath: mdPath, chunkTokens: 512 },
+		});
+		assert.notEqual(prep.isError, true);
+		const prepSc = prep.structuredContent as {
+			sourceId: string;
+			totalChunks: number;
+			chunkTokenCounts: number[];
+			firstChunk: { index: number; total: number; text: string };
+			chunks?: unknown;
+		};
+		assert.ok(prepSc.totalChunks >= 2);
+		assert.equal(prepSc.chunks, undefined, "must not dump all chunks inline");
+		assert.equal(prepSc.firstChunk.index, 1);
+		assert.equal(prepSc.chunkTokenCounts.length, prepSc.totalChunks);
+
+		// Merge chunk 1 finding into graph, then fetch chunk 2 and verify existingDigest reflects chunk 1
+		await client.callTool({
+			name: "graph_merge_findings",
+			arguments: {
+				sourceId: prepSc.sourceId,
+				findings: {
+					propositions: [
+						{ id: "p1", name: "Boundedness", statement: "Every convergent sequence is bounded.", aliases: [] },
+					],
+					chains: [],
+				},
+				verdicts: { links: [] },
+			},
+		});
+
+		const chunk2 = await client.callTool({
+			name: "notes_get_chunk",
+			arguments: { sourceId: prepSc.sourceId, chunkIndex: 2 },
+		});
+		assert.notEqual(chunk2.isError, true);
+		const c2Sc = chunk2.structuredContent as { index: number; text: string; existingDigest: string };
+		assert.equal(c2Sc.index, 2);
+		assert.ok(c2Sc.text.length > 0);
+		assert.ok(c2Sc.existingDigest.includes("Boundedness"));
+
+		// Targeted PDF page read
+		const pdfPath = path.join(dir, "slides.pdf");
+		fs.writeFileSync(pdfPath, makeMinimalPdf("Targeted PDF page text"));
+		const pdfRead = await client.callTool({
+			name: "notes_read_pdf_pages",
+			arguments: { filePath: pdfPath, startPage: 1, endPage: 1 },
+		});
+		assert.notEqual(pdfRead.isError, true);
+		const pdfSc = pdfRead.structuredContent as { totalPages: number; markdown: string };
+		assert.equal(pdfSc.totalPages, 1);
+		assert.ok(pdfSc.markdown.includes("Targeted PDF page text"));
+	} finally {
+		await client.close();
+		await server.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+		fs.rmSync(dataDir, { recursive: true, force: true });
 	}
 });

@@ -1,4 +1,4 @@
-import { registerUiTool } from "../ui/register.ts";
+import { randomBytes } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { chainsForSelection } from "../../core/chains.ts";
@@ -12,8 +12,72 @@ import {
 import { deleteChatTraces, deleteNodeTraces } from "../../core/graph-deletion.ts";
 import { settleGraphLayout } from "../../core/layout-settle.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch } from "../../core/proposition-candidates.ts";
+import {
+	buildSourceGraphDigest,
+	computeSessionCoverage,
+	recordSessionCoverage,
+} from "../../core/session-coverage.ts";
+import {
+	applyOrganizationAction,
+	chainSourceDirectory,
+	parseOrganizationAction,
+	placementOf,
+	type SourceDirectory,
+	type SourceEntry,
+} from "../../core/source-organization.ts";
 import type { McpServerContext } from "../context.ts";
+import { healEnum, healJson } from "../heal.ts";
+import { registerUiTool } from "../ui/register.ts";
 import { UI_URIS } from "../ui/uris.ts";
+
+function buildSourceDirectory(ctx: McpServerContext): SourceDirectory {
+	const organization = ctx.sourceOrganizationStore.read();
+	const sessions = ctx.sessionStore.listSessions();
+	const fileSources = ctx.graphStore.readSources();
+	const graph = getGraph(ctx.graphStore);
+
+	const sources: SourceEntry[] = [];
+	const seen = new Set<string>();
+
+	for (const s of sessions) {
+		seen.add(s.id);
+		sources.push({
+			id: s.id,
+			kind: "chat",
+			chatKind: s.kind === "teaching" ? "teach" : "practice",
+			label: placementOf(organization, s.id)?.name ?? s.title,
+			createdAt: s.createdAt,
+		});
+	}
+
+	for (const f of fileSources) {
+		seen.add(f.id);
+		const base = f.filePath.split(/[/\\]/).pop() || f.filePath;
+		sources.push({
+			id: f.id,
+			kind: "notes",
+			label: placementOf(organization, f.id)?.name ?? base,
+			createdAt: f.importedAt,
+			filePath: f.filePath,
+		});
+	}
+
+	for (const node of graph.nodes) {
+		for (const p of node.provenance) {
+			if (!seen.has(p.chatId)) {
+				seen.add(p.chatId);
+				sources.push({
+					id: p.chatId,
+					kind: "missing",
+					label: placementOf(organization, p.chatId)?.name ?? p.chatId,
+					createdAt: null,
+				});
+			}
+		}
+	}
+
+	return chainSourceDirectory({ organization, sources });
+}
 
 export function registerGraphTools(server: McpServer, ctx: McpServerContext): void {
 	const deps = { chatStore: ctx.sessionStore, graphStore: ctx.graphStore };
@@ -26,7 +90,7 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 				"List every teaching session or imported-notes source that contributed propositions to the persistent knowledge graph.",
 			inputSchema: z.object({
 				mode: z
-					.enum(["prober", "auditor"])
+					.preprocess(healEnum(["prober", "auditor"]), z.enum(["prober", "auditor"]))
 					.optional()
 					.describe("`prober` includes birth/activity dates; `auditor` omits dates."),
 			}),
@@ -64,7 +128,10 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 				"`names_only` returns handles for Prober/Practitioner; `full` includes full statements for Auditor.",
 			inputSchema: z.object({
 				session: z.string().min(1).describe("Session or source ID from graph_list_sessions."),
-				mode: z.enum(["names_only", "full"]).optional().describe("Default `names_only`."),
+				mode: z
+					.preprocess(healEnum(["names_only", "full"]), z.enum(["names_only", "full"]))
+					.optional()
+					.describe("Default `names_only`."),
 			}),
 		},
 		async ({ session, mode }) => {
@@ -96,6 +163,61 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 	);
 
 	server.registerTool(
+		"graph_session_digest",
+		{
+			title: "Get Uncovered Teaching Steps & Existing Graph Digest for Session",
+			description:
+				"Returns the existing `THE GRAPH SO FAR` digest for a teaching session plus only the uncovered teaching steps " +
+				"that have not yet been extracted into the knowledge graph, ready for `graph-extractor` -> `graph-auditor` -> `graph_merge_findings`.",
+			inputSchema: z.object({
+				sessionId: z.string().min(1).describe("Teaching sessionId (`ses_...`)."),
+			}),
+		},
+		async ({ sessionId }) => {
+			const session = ctx.sessionStore.getSession(sessionId);
+			if (!session) {
+				return { isError: true, content: [{ type: "text", text: `Session not found: ${sessionId}` }] };
+			}
+			const existingDigest = buildSourceGraphDigest(ctx.graphStore, sessionId);
+			const cov = computeSessionCoverage(session, ctx.graphStore);
+			const uncoveredText =
+				cov.uncoveredSlots.length === 0
+					? "All completed teaching steps in this session are already covered in the knowledge graph."
+					: cov.uncoveredSlots.map((s) => s.summaryText).join("\n\n---\n\n");
+
+			const text = [
+				`Session: ${session.title} (${session.id})`,
+				`Coverage: ${cov.coveredSteps} covered, ${cov.uncoveredSteps} uncovered (~${cov.uncoveredTokens} tokens)`,
+				...(existingDigest ? ["", existingDigest] : []),
+				"",
+				"UNCOVERED TEACHING STEPS:",
+				uncoveredText,
+			].join("\n");
+
+			return {
+				content: [{ type: "text", text }],
+				structuredContent: {
+					sessionId: session.id,
+					existingDigest,
+					coverage: {
+						coveredSteps: cov.coveredSteps,
+						uncoveredSteps: cov.uncoveredSteps,
+						uncoveredTokens: cov.uncoveredTokens,
+						shouldExtractMilestone: cov.shouldExtractMilestone,
+					},
+					uncoveredSteps: cov.uncoveredSlots.map((s) => ({
+						stepId: s.stepId,
+						...(s.nodeId ? { nodeId: s.nodeId } : {}),
+						...(s.nodeTitle ? { nodeTitle: s.nodeTitle } : {}),
+						tokens: s.tokens,
+						summaryText: s.summaryText,
+					})),
+				},
+			};
+		},
+	);
+
+	server.registerTool(
 		"graph_find_candidates",
 		{
 			title: "Find Existing Knowledge Graph Candidates",
@@ -103,23 +225,29 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 				"BM25 lexical lookup over existing knowledge-graph propositions to detect equivalent claims for identity auditing. " +
 				"Returns up to 5 ranked candidates per finding with optional pagination offset.",
 			inputSchema: z.object({
-				propositions: z
-					.array(
-						z.object({
-							id: z.string().min(1),
-							name: z.string().min(1),
-							statement: z.string().min(1),
-							aliases: z.array(z.string()).default([]),
-						}),
-					)
-					.min(1),
+				propositions: z.preprocess(
+					healJson(),
+					z
+						.array(
+							z.object({
+								id: z.string().min(1),
+								name: z.string().min(1),
+								statement: z.string().min(1),
+								aliases: z.array(z.string()).default([]),
+							}),
+						)
+						.min(1),
+				),
 				requests: z
-					.array(
-						z.object({
-							id: z.string().min(1).describe("Proposed finding id to search for."),
-							hints: z.array(z.string().min(1)).optional().describe("Alternative vocabulary words to broaden search."),
-							offset: z.number().int().min(0).optional().describe("Pagination offset (multiples of 5)."),
-						}),
+					.preprocess(
+						healJson(),
+						z.array(
+							z.object({
+								id: z.string().min(1).describe("Proposed finding id to search for."),
+								hints: z.array(z.string().min(1)).optional().describe("Alternative vocabulary words to broaden search."),
+								offset: z.number().int().min(0).optional().describe("Pagination offset (multiples of 5)."),
+							}),
+						),
 					)
 					.optional()
 					.describe("Defaults to searching all proposed propositions at offset 0."),
@@ -149,34 +277,40 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 			title: "Merge Audited Findings into Knowledge Graph",
 			description:
 				"The sole deterministic writer for the knowledge graph: validates chains and identity verdicts, merges new propositions/aliases/chains " +
-				"into JSONL ledgers, and settles the resting graph layout.",
+				"into JSONL ledgers, records teaching-session coverage in coverage.jsonl, and settles the resting graph layout.",
 			inputSchema: z.object({
 				sourceId: z.string().min(1).describe("Session ID (`ses_...`) or imported notes source ID (`src_...`)."),
-				findings: z.object({
-					propositions: z.array(
-						z.object({
-							id: z.string().min(1),
-							name: z.string().min(1),
-							statement: z.string().min(1),
-							aliases: z.array(z.string()).default([]),
-							messageId: z.string().optional(),
-						}),
-					),
-					chains: z.array(
-						z.object({
-							premises: z.array(z.string().min(1)).min(1),
-							conclusion: z.string().min(1),
-						}),
-					),
-				}),
-				verdicts: z.object({
-					links: z.array(
-						z.object({
-							id: z.string().min(1).describe("Finding id from findings.propositions."),
-							linkTo: z.string().min(1).describe("Existing graph node id (n_...) this finding is equivalent to."),
-						}),
-					),
-				}),
+				findings: z.preprocess(
+					healJson(),
+					z.object({
+						propositions: z.array(
+							z.object({
+								id: z.string().min(1),
+								name: z.string().min(1),
+								statement: z.string().min(1),
+								aliases: z.array(z.string()).default([]),
+								messageId: z.string().optional(),
+							}),
+						),
+						chains: z.array(
+							z.object({
+								premises: z.array(z.string().min(1)).min(1),
+								conclusion: z.string().min(1),
+							}),
+						),
+					}),
+				),
+				verdicts: z.preprocess(
+					healJson(),
+					z.object({
+						links: z.array(
+							z.object({
+								id: z.string().min(1).describe("Finding id from findings.propositions."),
+								linkTo: z.string().min(1).describe("Existing graph node id (n_...) this finding is equivalent to."),
+							}),
+						),
+					}),
+				),
 			}),
 		},
 		async ({ sourceId, findings, verdicts }) => {
@@ -204,9 +338,15 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 				}
 			}
 
-			const stats = mergeFindings(sourceId, findings, verdicts, deps, {
-				foldedAt: new Date().toISOString(),
-			});
+			const foldedAt = new Date().toISOString();
+			const stats = mergeFindings(sourceId, findings, verdicts, deps, { foldedAt });
+
+			let coveredRecorded = 0;
+			const teachingSession = ctx.sessionStore.getSession(sourceId);
+			if (teachingSession && teachingSession.kind === "teaching") {
+				coveredRecorded = recordSessionCoverage(teachingSession, ctx.graphStore, foldedAt);
+			}
+
 			settleGraphLayout(ctx.graphStore);
 
 			return {
@@ -216,10 +356,15 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 						text:
 							`Merged into knowledge graph for ${sourceId}: +${stats.nodes} new node(s), +${stats.chains ?? 0} new chain(s)` +
 							(stats.droppedChains ? `, ${stats.droppedChains} redundant chain(s) simplified` : "") +
+							(coveredRecorded > 0 ? `, ${coveredRecorded} teaching step(s) marked covered` : "") +
 							".",
 					},
 				],
-				structuredContent: { sourceId, stats },
+				structuredContent: {
+					sourceId,
+					stats,
+					...(coveredRecorded > 0 ? { coveredRecorded } : {}),
+				},
 			};
 		},
 	);
@@ -253,9 +398,10 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 				if (placement.name) sourceNames[id] = placement.name;
 			}
 			const snapshot = graphSnapshot(deps, sourceNames);
+			const sourceDirectory = buildSourceDirectory(ctx);
 			const q = query?.trim().toLowerCase() ?? "";
 			const filteredProps = snapshot.propositions.filter((n) => {
-				if (sourceId && !(snapshot.nodeSessions[n.id]?.includes(sourceId))) return false;
+				if (sourceId && !snapshot.nodeSessions[n.id]?.includes(sourceId)) return false;
 				if (q) {
 					const hay = `${n.name}\n${n.statement}\n${n.aliases.join("\n")}`.toLowerCase();
 					if (!hay.includes(q)) return false;
@@ -278,10 +424,117 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 				structuredContent: {
 					snapshot,
 					reasoningChains,
+					sourceDirectory,
 					...(q ? { query } : {}),
 					...(sourceId ? { sourceId } : {}),
 				},
 			};
+		},
+	);
+
+	server.registerTool(
+		"graph_save_positions",
+		{
+			title: "Save Knowledge Graph Node Positions",
+			description: "App-only helper: persist dragged node coordinates into positions.json.",
+			inputSchema: z.object({
+				positions: z.preprocess(
+					healJson(),
+					z.record(
+						z.string(),
+						z.object({
+							x: z.number().finite(),
+							y: z.number().finite(),
+						}),
+					),
+				),
+			}),
+			_meta: {
+				ui: {
+					visibility: ["app"],
+				},
+			},
+		},
+		async ({ positions }) => {
+			const current = ctx.graphStore.readPositions();
+			const merged = { ...current, ...positions };
+			ctx.graphStore.writePositions(merged);
+			return {
+				content: [{ type: "text", text: `Saved ${Object.keys(positions).length} position(s).` }],
+				structuredContent: { ok: true, saved: Object.keys(positions).length },
+			};
+		},
+	);
+
+	server.registerTool(
+		"graph_organize_sources",
+		{
+			title: "Organize Knowledge Graph Sources & Folders",
+			description:
+				"Create, rename, move, or delete folders and move/rename sources in the knowledge graph source directory.",
+			inputSchema: z.object({
+				action: z.preprocess(
+					healEnum(["create-folder", "rename-folder", "rename-source", "move", "delete-folder"]),
+					z.enum(["create-folder", "rename-folder", "rename-source", "move", "delete-folder"]),
+				),
+				id: z.string().optional().describe("Folder or source ID for rename/move/delete."),
+				name: z.string().optional().describe("Folder or source name for create/rename."),
+				kind: z
+					.preprocess(healEnum(["source", "folder"]), z.enum(["source", "folder"]))
+					.optional()
+					.describe("Target kind for move."),
+				parentId: z
+					.string()
+					.nullable()
+					.optional()
+					.describe("Parent folder ID or null for root."),
+			}),
+			_meta: {
+				ui: {
+					visibility: ["model", "app"],
+				},
+			},
+		},
+		async (args) => {
+			try {
+				const normalizedInput: Record<string, unknown> = {
+					...args,
+					...(args.parentId === undefined ? { parentId: null } : {}),
+				};
+				const parsed = parseOrganizationAction(normalizedInput);
+				const current = ctx.sourceOrganizationStore.read();
+				const directory = buildSourceDirectory(ctx);
+				const sourceIds = new Set(directory.sources.map((s) => s.id));
+
+				let nextState;
+				if (parsed.action === "rename-source") {
+					if (!sourceIds.has(parsed.id)) {
+						throw new Error("Source no longer exists.");
+					}
+					nextState = structuredClone(current);
+					const prevPlacement = placementOf(nextState, parsed.id);
+					nextState.placements[parsed.id] = {
+						folderId: prevPlacement?.folderId ?? null,
+						name: parsed.name,
+					};
+				} else {
+					nextState = applyOrganizationAction(current, parsed, sourceIds, {
+						id: `fld_${randomBytes(4).toString("hex")}`,
+						createdAt: new Date().toISOString(),
+					});
+				}
+				ctx.sourceOrganizationStore.write(nextState);
+				const updatedDirectory = buildSourceDirectory(ctx);
+				return {
+					content: [{ type: "text", text: `Applied source organization action: ${parsed.action}.` }],
+					structuredContent: { ok: true, sourceDirectory: updatedDirectory },
+				};
+			} catch (err) {
+				return {
+					isError: true,
+					content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+				};
+			}
 		},
 	);
 
@@ -294,8 +547,16 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 				"`delete-nodes` removes all provenance and orphan nodes).",
 			inputSchema: z.object({
 				sourceId: z.string().min(1),
-				mode: z.enum(["preserve-graph", "delete-nodes"]),
+				mode: z.preprocess(
+					healEnum(["preserve-graph", "delete-nodes"]),
+					z.enum(["preserve-graph", "delete-nodes"]),
+				),
 			}),
+			_meta: {
+				ui: {
+					visibility: ["model", "app"],
+				},
+			},
 		},
 		async ({ sourceId, mode }) => {
 			const stats = deleteChatTraces(ctx.graphStore, sourceId, mode);
@@ -327,7 +588,6 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 			}),
 			_meta: {
 				ui: {
-					resourceUri: UI_URIS.graphExplorer,
 					visibility: ["model", "app"],
 				},
 			},

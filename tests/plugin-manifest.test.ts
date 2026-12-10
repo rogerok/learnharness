@@ -47,7 +47,7 @@ test("Antigravity plugin manifest, MCP config, agents, skills, and rules match s
 
 	const ruleRaw = fs.readFileSync(path.join(ROOT, "rules", "teaching-language.md"), "utf-8");
 	const ruleFm = parseFrontmatter(ruleRaw);
-	assert.equal(ruleFm.trigger, "model_decision");
+	assert.equal(ruleFm.trigger, "always_on");
 	assert.ok(ruleFm.description && ruleFm.description.length > 0);
 });
 

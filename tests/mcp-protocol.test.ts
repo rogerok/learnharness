@@ -27,9 +27,11 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 		for (const required of [
 			"session_start",
 			"session_status",
+			"session_get_item",
 			"session_list",
 			"probe",
 			"recall",
+			"ask_user_question",
 			"probe_done",
 			"plan_init",
 			"quiz",
@@ -40,12 +42,17 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 			"conclude",
 			"graph_list_sessions",
 			"graph_list_propositions",
+			"graph_session_digest",
 			"graph_find_candidates",
 			"graph_merge_findings",
 			"graph_view",
+			"graph_save_positions",
+			"graph_organize_sources",
 			"graph_delete_source",
 			"graph_delete_node",
 			"notes_prepare_import",
+			"notes_get_chunk",
+			"notes_read_pdf_pages",
 			"notes_list_sources",
 		]) {
 			assert.ok(toolMap.has(required), `Missing tool: ${required}`);
@@ -58,7 +65,7 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 		assert.equal(graphMeta["ui/resourceUri"], "ui://learnharness/graph-explorer.html");
 		assert.ok(graphMeta["com.google.antigravity/ui"]);
 
-		// Verify all 4 ui:// HTML resources load cleanly
+		// Verify all 4 ui:// HTML resources load cleanly, embed offline KaTeX woff2 fonts, and stay under 10 MiB
 		const resources = await client.listResources();
 		assert.equal(resources.resources.length, 4);
 		for (const r of resources.resources) {
@@ -68,6 +75,9 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 			assert.equal(first.mimeType, "text/html;profile=mcp-app");
 			assert.ok(first.text?.includes("<!doctype html>"));
 			assert.ok(first.text?.includes("<script>"));
+			assert.ok(first.text?.includes('id="katex-css"'));
+			assert.ok(first.text?.includes("data:font/woff2;base64,"));
+			assert.ok(Buffer.byteLength(first.text ?? "", "utf-8") < 10 * 1024 * 1024);
 		}
 
 		// End-to-end graph merge & view over stdio

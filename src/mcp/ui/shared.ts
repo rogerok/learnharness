@@ -80,6 +80,25 @@ html, body {
 .lh-muted { color: var(--lh-fg-muted); font-size: 12.5px; }
 .lh-prose p { margin: 0 0 8px 0; }
 .lh-prose p:last-child { margin-bottom: 0; }
+.lh-prose ul, .lh-prose ol { margin: 4px 0 8px 0; padding-left: 20px; }
+.lh-prose blockquote {
+  margin: 6px 0;
+  padding: 4px 10px;
+  border-left: 3px solid var(--lh-border);
+  color: var(--lh-fg-muted);
+}
+.lh-prose table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 6px 0;
+  font-size: 13px;
+}
+.lh-prose th, .lh-prose td {
+  border: 1px solid var(--lh-border);
+  padding: 5px 8px;
+  text-align: left;
+}
+.lh-prose th { background: var(--lh-bg-2); font-weight: 600; }
 .lh-prose pre {
   background: var(--lh-bg-2);
   border: 1px solid var(--lh-border);
@@ -88,14 +107,23 @@ html, body {
   overflow-x: auto;
   font-family: var(--lh-mono);
   font-size: 12.5px;
+  margin: 6px 0;
 }
-.lh-prose code {
+.lh-prose code, .lh-prose-inline code {
   font-family: var(--lh-mono);
   background: var(--lh-bg-2);
   padding: 1px 4px;
   border-radius: 4px;
   font-size: 0.92em;
 }
+.lh-prose pre code { background: transparent; padding: 0; }
+.lh-math-block { overflow-x: auto; padding: 4px 0; }
+.lh-link { color: var(--lh-accent); text-decoration: underline; }
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #7c3aed; }
+.hljs-string, .hljs-attr, .hljs-addition { color: #16a34a; }
+.hljs-number, .hljs-literal, .hljs-symbol { color: #d97706; }
+.hljs-comment, .hljs-quote { color: var(--lh-fg-muted); font-style: italic; }
+.hljs-title, .hljs-section, .hljs-function { color: var(--lh-accent); }
 .lh-btn {
   appearance: none;
   border: 1px solid var(--lh-border);
@@ -108,6 +136,7 @@ html, body {
   cursor: pointer;
   transition: opacity 0.12s ease, background 0.12s ease;
 }
+.lh-btn.sm { padding: 4px 8px; font-size: 12px; border-radius: 6px; }
 .lh-btn:hover:not(:disabled) { background: var(--lh-bg-3); }
 .lh-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 .lh-btn.primary {
@@ -132,6 +161,7 @@ html, body {
 }
 .lh-textarea { min-height: 68px; resize: vertical; }
 .lh-label { display: block; font-size: 12px; font-weight: 600; color: var(--lh-fg-muted); margin-bottom: 4px; }
+.lh-hotkeys { font-size: 11px; color: var(--lh-fg-muted); opacity: 0.85; }
 `;
 
 export function escapeHtml(input: string): string {
@@ -143,42 +173,6 @@ export function escapeHtml(input: string): string {
 		.replace(/'/g, "&#39;");
 }
 
-/** Lightweight safe markdown formatter for cards (code blocks, inline code, bold, italics, paragraphs). */
-export function renderSimpleMarkdown(raw: string): string {
-	const text = raw.replace(/\r\n/g, "\n");
-	const chunks: string[] = [];
-	const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
-	let last = 0;
-	let match: RegExpExecArray | null;
-	while ((match = fenceRe.exec(text)) !== null) {
-		if (match.index > last) {
-			chunks.push(formatInlineParagraphs(text.slice(last, match.index)));
-		}
-		chunks.push(`<pre><code>${escapeHtml(match[2] ?? "")}</code></pre>`);
-		last = match.index + match[0].length;
-	}
-	if (last < text.length) {
-		chunks.push(formatInlineParagraphs(text.slice(last)));
-	}
-	return `<div class="lh-prose">${chunks.join("")}</div>`;
-}
-
-function formatInlineParagraphs(segment: string): string {
-	return segment
-		.split(/\n{2,}/)
-		.map((p) => p.trim())
-		.filter(Boolean)
-		.map((p) => {
-			let s = escapeHtml(p);
-			s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-			s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-			s = s.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-			s = s.replace(/\n/g, "<br>");
-			return `<p>${s}</p>`;
-		})
-		.join("");
-}
-
 export function applyContextTheme(ctx?: McpUiHostContext): void {
 	if (!ctx) return;
 	if (ctx.theme) applyDocumentTheme(ctx.theme);
@@ -186,18 +180,63 @@ export function applyContextTheme(ctx?: McpUiHostContext): void {
 	if (ctx.styles?.css?.fonts) applyHostFonts(ctx.styles.css.fonts);
 }
 
+export interface ConnectedAppHandlers {
+	onToolInput?: (params: unknown) => void;
+	onToolResult?: (result: unknown) => void;
+	onReady?: (app: App) => void;
+}
+
+export function notifySizeChanged(app: App): void {
+	try {
+		const root = document.getElementById("root") ?? document.body;
+		const rect = root.getBoundingClientRect();
+		const height = Math.ceil(Math.max(rect.height, root.scrollHeight, 48));
+		const width = Math.ceil(Math.max(rect.width, root.scrollWidth));
+		void app.sendSizeChanged({ width, height });
+	} catch {
+		// Host may not be connected yet
+	}
+}
+
 export function createConnectedApp(
 	name: string,
-	onReady?: (app: App) => void,
+	handlers?: ConnectedAppHandlers | ((app: App) => void),
 ): App {
+	const resolved: ConnectedAppHandlers =
+		typeof handlers === "function" ? { onReady: handlers } : (handlers ?? {});
+
 	const app = new App({ name, version: "1.0.0" }, {}, { autoResize: true });
+
+	// Register ALL handlers strictly BEFORE app.connect() so no initial host
+	// notifications (tool-input / tool-result / host-context) are ever dropped.
 	app.onhostcontextchanged = (ctx) => applyContextTheme(ctx);
-	void app.connect().then(() => {
-		applyContextTheme(app.getHostContext());
-		onReady?.(app);
-	}).catch(() => {
-		// In unit test or standalone browser preview without host bridge
-		onReady?.(app);
-	});
+	if (resolved.onToolInput) {
+		app.ontoolinput = (params) => resolved.onToolInput?.(params);
+	}
+	if (resolved.onToolResult) {
+		app.ontoolresult = (result) => resolved.onToolResult?.(result);
+	}
+
+	const setupResizeObserver = () => {
+		const root = document.getElementById("root");
+		if (root && typeof ResizeObserver !== "undefined") {
+			const ro = new ResizeObserver(() => notifySizeChanged(app));
+			ro.observe(root);
+		}
+		requestAnimationFrame(() => notifySizeChanged(app));
+	};
+
+	void app
+		.connect()
+		.then(() => {
+			applyContextTheme(app.getHostContext());
+			setupResizeObserver();
+			resolved.onReady?.(app);
+		})
+		.catch(() => {
+			// Standalone browser preview or unit test without host bridge
+			resolved.onReady?.(app);
+		});
+
 	return app;
 }

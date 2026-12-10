@@ -9,13 +9,13 @@ LearnHarness runs **natively inside unmodified Google Antigravity** using your A
 - **Adaptive Teaching (`/teach` or `tutor` agent):**
   1. **Probe (`probe`, `recall`, `probe_done`):** Brackets what you can reliably reason from and where your understanding ends.
   2. **Plan (`plan_init`):** Builds a live Mermaid dependency DAG rendered in Antigravity App's side panel (`aux_pane`), tracking `visited`, `current`, and `upcoming` nodes automatically.
-  3. **Teach (`quiz`, `explain`):** Moves one reasoning step at a time using a **predict → teach → check** cycle, with interactive cards supporting **Think out loud**, **Confidence** calibration, and collapsed understanding checks.
+  3. **Teach (`quiz`, `explain`, `ask_user_question`):** Moves one reasoning step at a time using a **predict → teach → check** cycle, with interactive KaTeX/Markdown cards supporting **Think out loud**, **Confidence** calibration, keyboard shortcuts, and instant server-synced result cards.
 - **Deliberate Practice (`/practice` or `practitioner` agent):**
   - Poses committed problems (`problem`) across `recall`, `discrimination`, and `composition` modes with hidden `modelSolution` commitments, `R0`–`R5` hint-ladder nudges, honest verdicts (`conclude`), and fresh-surface retests.
 - **Persistent Knowledge Graph (`/knowledge-graph`, `/import-notes`):**
-  - Stores propositions, aliases, provenance, and joint-entailment reasoning chains in durable JSONL ledgers (`nodes.jsonl`, `chains.jsonl`, `sessions.jsonl`, `coverage.jsonl`) under `${PLUGIN_DATA}` (or `LH_DATA_DIR`).
-  - Imports local Markdown, text, LaTeX, and PDF files (`notes_prepare_import`) via sequential digest-aware extraction (`graph-extractor` → `graph-auditor` → `graph_merge_findings`).
-  - Renders an interactive **Knowledge Graph** explorer in Antigravity App's side panel and full-page Plugins view (`graph_view`).
+  - Stores propositions, aliases, provenance, and joint-entailment reasoning chains in durable JSONL ledgers (`nodes.jsonl`, `chains.jsonl`, `sessions.jsonl`, `coverage.jsonl`) under `${PLUGIN_DATA}` (or `LH_DATA_DIR`), tracking uncovered teaching steps automatically.
+  - Imports local Markdown, text, LaTeX, and PDF files (`notes_prepare_import`, `notes_get_chunk`, `notes_read_pdf_pages`) via sequential digest-aware extraction (`graph-extractor` → `graph-auditor` → `graph_merge_findings`).
+  - Renders an interactive **Knowledge Graph** explorer in Antigravity App's side panel and full-page Plugins view (`graph_view`) with pan/zoom/drag, clusters, source folders, and one-click practice launch.
 
 ## Installation
 
@@ -32,6 +32,38 @@ agy plugin list
 After installing:
 - In **Antigravity App**, invoke `/teach`, `/practice`, `/import-notes`, or `/knowledge-graph`, or open **Knowledge Graph** from the **Plugins** sidebar.
 - In **Antigravity CLI**, run `agy --agent tutor`, `agy --agent practitioner`, or use `/teach` and `/practice` — every MCP tool includes plain-text fallbacks for CLI use.
+
+## Updating / Reinstalling
+
+Your sessions and knowledge graph live separately in `${PLUGIN_DATA}` (or `LH_DATA_DIR`), so updating or reinstalling the plugin preserves all saved data.
+
+### Via `agy` CLI (recommended)
+
+```bash
+git pull
+npm ci
+npm run build
+agy plugin validate --strict .
+agy plugin uninstall learnharness
+agy plugin install .
+```
+
+### Local development (symlink or manual sync)
+
+If you develop locally and want `npm run build` to update the installed plugin immediately without reinstalling:
+
+```bash
+rm -rf ~/.gemini/config/plugins/learnharness
+ln -s "$(pwd)" ~/.gemini/config/plugins/learnharness
+```
+
+Or sync into the existing installed copy:
+
+```bash
+rsync -a --delete ./ ~/.gemini/config/plugins/learnharness/
+```
+
+After updating, toggle **LearnHarness** off and back on in Antigravity **Customizations → Plugins** (or restart Antigravity) so the MCP server reloads `dist/mcp-server.mjs` and the updated UI cards.
 
 ## Terms of Service Compliance
 

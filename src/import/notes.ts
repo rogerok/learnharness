@@ -118,3 +118,68 @@ export async function readAndPrepareNotesFile(
 		await loadingTask.destroy().catch(() => {});
 	}
 }
+
+export const MAX_PDF_READ_PAGES = 20;
+
+export async function readPdfPageRange(
+	rawPath: string,
+	opts?: { startPage?: number; endPage?: number },
+): Promise<{
+	filePath: string;
+	totalPages: number;
+	startPage: number;
+	endPage: number;
+	markdown: string;
+	skippedImagePages: number;
+}> {
+	const resolvedPath = path.resolve(rawPath);
+	const stat = await fs.stat(resolvedPath);
+	if (!stat.isFile()) {
+		throw new Error(`Not a regular file: ${resolvedPath}`);
+	}
+	if (stat.size > MAX_IMPORT_BYTES) {
+		throw new Error(`File exceeds 25 MiB limit (${stat.size} bytes).`);
+	}
+	const bytes = new Uint8Array(await fs.readFile(resolvedPath));
+	if (!PDF_MAGIC.every((byte, i) => bytes[i] === byte)) {
+		throw new Error(`Not a valid PDF file: ${resolvedPath}`);
+	}
+
+	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	const loadingTask = pdfjs.getDocument({
+		data: bytes,
+		standardFontDataUrl: standardFontsDir(),
+		wasmUrl: pdfWasmDir(),
+		verbosity: 0,
+	});
+	try {
+		const doc = await loadingTask.promise;
+		const totalPages = doc.numPages;
+		if (totalPages === 0) {
+			throw new Error("PDF has 0 pages.");
+		}
+		const startPage = Math.max(1, Math.min(totalPages, opts?.startPage ?? 1));
+		const requestedEnd = opts?.endPage ?? Math.min(totalPages, startPage + MAX_PDF_READ_PAGES - 1);
+		const endPage = Math.max(startPage, Math.min(totalPages, requestedEnd));
+		if (endPage - startPage + 1 > MAX_PDF_READ_PAGES) {
+			throw new Error(
+				`Requested ${endPage - startPage + 1} pages (${startPage}-${endPage}); maximum is ${MAX_PDF_READ_PAGES} pages per call.`,
+			);
+		}
+		const pageNumbers: number[] = [];
+		for (let p = startPage; p <= endPage; p++) pageNumbers.push(p);
+		const pages = await documentToMarkdown(doc, pageNumbers);
+		const markdown = joinPages(pages);
+		const skippedImagePages = pages.filter((p) => p.kind === "image-only").length;
+		return {
+			filePath: resolvedPath,
+			totalPages,
+			startPage,
+			endPage,
+			markdown,
+			skippedImagePages,
+		};
+	} finally {
+		await loadingTask.destroy().catch(() => {});
+	}
+}

@@ -1,30 +1,33 @@
+import { randomBytes } from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getGraph } from "../../core/graph.ts";
+import { buildSourceGraphDigest } from "../../core/session-coverage.ts";
 import { placeImportedSource } from "../../core/source-organization.ts";
-import { readAndPrepareNotesFile } from "../../import/notes.ts";
+import { readAndPrepareNotesFile, readPdfPageRange } from "../../import/notes.ts";
+import { writeFileAtomicSync } from "../../store/atomic-write.ts";
 import type { McpServerContext } from "../context.ts";
+import { healNumber } from "../heal.ts";
 
-function buildSourceDigest(ctx: McpServerContext, sourceId: string): string {
-	const graph = getGraph(ctx.graphStore);
-	const nameOf = new Map(graph.nodes.map((n) => [n.id, n.name]));
-	const ours = graph.nodes.filter((n) => n.provenance.some((pt) => pt.chatId === sourceId));
-	const ourChains = graph.chains.filter((c) => c.provenance.some((pt) => pt.chatId === sourceId));
-	if (ours.length === 0 && ourChains.length === 0) return "";
-	const lines: string[] = [
-		"THE GRAPH SO FAR — everything already extracted from this source (reference these ids verbatim):",
-	];
-	for (const n of ours) {
-		lines.push(`  ${n.id} | ${n.name} | ${n.statement.replace(/\s+/g, " ")}`);
+interface CachedImportChunks {
+	sourceId: string;
+	filePath: string;
+	preparedAt: string;
+	chunks: string[];
+	notice?: string;
+}
+
+function isSafeSourceId(id: string): boolean {
+	return /^[a-zA-Z0-9_-]+$/.test(id);
+}
+
+function importCachePath(dataRoot: string, sourceId: string): string {
+	if (!isSafeSourceId(sourceId)) {
+		throw new Error(`Invalid sourceId "${sourceId}"`);
 	}
-	if (ourChains.length > 0) {
-		lines.push("DERIVATIONS ALREADY RECORDED (build on these; do not re-derive them):");
-		for (const c of ourChains) {
-			const names = c.premises.map((p) => nameOf.get(p) ?? p).join(" ∧ ");
-			lines.push(`  [${c.premises.join(" + ")} ⇒ ${c.conclusion}]  ${names} ⇒ ${nameOf.get(c.conclusion) ?? c.conclusion}`);
-		}
-	}
-	return lines.join("\n");
+	return path.join(dataRoot, "imports", `${sourceId}.json`);
 }
 
 export function registerNotesTools(server: McpServer, ctx: McpServerContext): void {
@@ -34,11 +37,14 @@ export function registerNotesTools(server: McpServer, ctx: McpServerContext): vo
 			title: "Prepare Notes or PDF File for Knowledge Graph Import",
 			description:
 				"Validate a local notes file (.md, .txt, .rst, .org, .adoc, .tex, .pdf <= 25 MiB), convert PDF to Markdown if needed, " +
-				"register the source in sources.json, and return token-bounded chunks plus the existing source digest for sequential " +
-				"graph-extractor -> graph-auditor -> graph_merge_findings execution.",
+				"register the source in sources.json, cache token-bounded chunks on disk, and return a compact manifest with chunk 1 " +
+				"and existingDigest. Fetch subsequent chunks sequentially via `notes_get_chunk`.",
 			inputSchema: z.object({
 				filePath: z.string().min(1).describe("Absolute or workspace-relative path to the local notes or PDF file."),
-				chunkTokens: z.number().int().min(512).max(16384).optional().describe("Token budget per chunk (default 4096)."),
+				chunkTokens: z
+					.preprocess(healNumber, z.number().int().min(512).max(16384))
+					.optional()
+					.describe("Token budget per chunk (default 4096)."),
 			}),
 		},
 		async ({ filePath, chunkTokens }) => {
@@ -52,27 +58,47 @@ export function registerNotesTools(server: McpServer, ctx: McpServerContext): vo
 				});
 
 				const org = ctx.sourceOrganizationStore.read();
-				const nextOrg = placeImportedSource(org, prepared.sourceId, prepared.filePath, () => ({
-					id: `fld_${Date.now().toString(36)}`,
+				const relativeForOrg = prepared.filePath.replace(/^\/+/, "");
+				const nextOrg = placeImportedSource(org, prepared.sourceId, relativeForOrg, () => ({
+					id: `fld_${randomBytes(4).toString("hex")}`,
 					createdAt: importedAt,
 				}));
 				if (nextOrg !== org) {
 					ctx.sourceOrganizationStore.write(nextOrg);
 				}
 
-				const existingDigest = buildSourceDigest(ctx, prepared.sourceId);
+				const cacheFile = importCachePath(ctx.dataRoot, prepared.sourceId);
+				fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+				const cached: CachedImportChunks = {
+					sourceId: prepared.sourceId,
+					filePath: prepared.filePath,
+					preparedAt: importedAt,
+					chunks: prepared.chunks,
+					...(prepared.notice ? { notice: prepared.notice } : {}),
+				};
+				writeFileAtomicSync(cacheFile, JSON.stringify(cached, null, "\t") + "\n");
+
+				const existingDigest = buildSourceGraphDigest(ctx.graphStore, prepared.sourceId);
+				const chunkTokenCounts = prepared.chunks.map((c) => Math.max(1, Math.ceil(c.length / 4)));
+				const firstChunk = {
+					index: 1,
+					total: prepared.chunks.length,
+					text: prepared.chunks[0] ?? "",
+				};
 				const payload = {
 					sourceId: prepared.sourceId,
 					filePath: prepared.filePath,
 					totalChunks: prepared.chunks.length,
-					chunks: prepared.chunks.map((chunk, i) => ({
-						index: i + 1,
-						total: prepared.chunks.length,
-						text: chunk,
-					})),
+					chunkTokenCounts,
+					firstChunk,
 					existingDigest,
 					...(prepared.notice ? { notice: prepared.notice } : {}),
 				};
+
+				const nextHint =
+					prepared.chunks.length > 1
+						? `\nFetch chunks 2..${prepared.chunks.length} sequentially with notes_get_chunk(sourceId: "${prepared.sourceId}", chunkIndex: i) after merging each chunk.`
+						: "";
 
 				return {
 					content: [
@@ -81,10 +107,123 @@ export function registerNotesTools(server: McpServer, ctx: McpServerContext): vo
 							text:
 								`Prepared notes import for ${prepared.filePath} (sourceId: ${prepared.sourceId}, ${prepared.chunks.length} chunk(s)).` +
 								(prepared.notice ? `\nNotice: ${prepared.notice}` : "") +
+								nextHint +
 								`\n\n${JSON.stringify(payload, null, 2)}`,
 						},
 					],
 					structuredContent: payload,
+				};
+			} catch (err) {
+				return {
+					isError: true,
+					content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		"notes_get_chunk",
+		{
+			title: "Get Next Prepared Notes Chunk with Fresh Graph Digest",
+			description:
+				"Read one 1-based chunk from a previously prepared notes/PDF import cache together with the freshly computed `existingDigest` " +
+				"(reflecting propositions and chains merged from earlier chunks).",
+			inputSchema: z.object({
+				sourceId: z.string().min(1).describe("The sourceId returned by notes_prepare_import."),
+				chunkIndex: z
+					.preprocess(healNumber, z.number().int().min(1))
+					.describe("1-based chunk index to fetch (1..totalChunks)."),
+			}),
+		},
+		async ({ sourceId, chunkIndex }) => {
+			try {
+				const cacheFile = importCachePath(ctx.dataRoot, sourceId);
+				if (!fs.existsSync(cacheFile)) {
+					return {
+						isError: true,
+						content: [
+							{
+								type: "text",
+								text: `No prepared chunk cache found for sourceId "${sourceId}". Call notes_prepare_import first.`,
+							},
+						],
+					};
+				}
+				const cached = JSON.parse(fs.readFileSync(cacheFile, "utf-8")) as CachedImportChunks;
+				const total = cached.chunks.length;
+				if (chunkIndex < 1 || chunkIndex > total) {
+					return {
+						isError: true,
+						content: [
+							{
+								type: "text",
+								text: `chunkIndex ${chunkIndex} out of range (1..${total}) for sourceId "${sourceId}".`,
+							},
+						],
+					};
+				}
+				const text = cached.chunks[chunkIndex - 1] ?? "";
+				const existingDigest = buildSourceGraphDigest(ctx.graphStore, sourceId);
+				const payload = {
+					sourceId,
+					index: chunkIndex,
+					total,
+					text,
+					existingDigest,
+				};
+				return {
+					content: [
+						{
+							type: "text",
+							text:
+								`Chunk ${chunkIndex}/${total} for ${sourceId} (${cached.filePath}):\n\n` +
+								(existingDigest ? `${existingDigest}\n\n` : "") +
+								text,
+						},
+					],
+					structuredContent: payload,
+				};
+			} catch (err) {
+				return {
+					isError: true,
+					content: [{ type: "text", text: err instanceof Error ? err.message : String(err) }],
+				};
+			}
+		},
+	);
+
+	server.registerTool(
+		"notes_read_pdf_pages",
+		{
+			title: "Read Specific PDF Pages as Markdown",
+			description:
+				"Read a targeted range of up to 20 pages from a local PDF file as structured Markdown (for inspecting slides, textbooks, or papers during teaching or practice).",
+			inputSchema: z.object({
+				filePath: z.string().min(1).describe("Absolute or workspace-relative path to the local PDF file."),
+				startPage: z
+					.preprocess(healNumber, z.number().int().min(1))
+					.optional()
+					.describe("1-based first page to read (default 1)."),
+				endPage: z
+					.preprocess(healNumber, z.number().int().min(1))
+					.optional()
+					.describe("1-based last page to read (inclusive, max 20 pages per call)."),
+			}),
+		},
+		async ({ filePath, startPage, endPage }) => {
+			try {
+				const res = await readPdfPageRange(filePath, { startPage, endPage });
+				const header = `PDF ${res.filePath}: pages ${res.startPage}-${res.endPage} of ${res.totalPages}` +
+					(res.skippedImagePages > 0 ? ` (${res.skippedImagePages} image-only page(s) skipped)` : "");
+				return {
+					content: [
+						{
+							type: "text",
+							text: `${header}\n\n${res.markdown || "(No extractable text in the requested page range.)"}`,
+						},
+					],
+					structuredContent: res,
 				};
 			} catch (err) {
 				return {

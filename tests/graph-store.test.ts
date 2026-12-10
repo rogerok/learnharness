@@ -3,10 +3,14 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import test from "node:test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { getGraph, graphSessionIndex, graphSessionPropositions, graphSnapshot, mergeFindings } from "../src/core/graph.ts";
 import { deleteChatTraces, deleteNodeTraces } from "../src/core/graph-deletion.ts";
 import { settleGraphLayout } from "../src/core/layout-settle.ts";
 import { createPropositionCandidateSearch, propositionCandidateBatch } from "../src/core/proposition-candidates.ts";
+import { createServerContext } from "../src/mcp/context.ts";
+import { createLearnHarnessMcpServer } from "../src/mcp/server.ts";
 import { createGraphStore } from "../src/store/graph.ts";
 import { createSessionStore } from "../src/store/sessions.ts";
 
@@ -90,5 +94,104 @@ test("graph store merges findings, derives snapshot, settles layout, and deletes
 		assert.equal(getGraph(env.graphStore).nodes.length, 0);
 	} finally {
 		env.cleanup();
+	}
+});
+
+test("MCP graph_save_positions and graph_organize_sources manage positions and source folders", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "lh-graph-org-"));
+	const ctx = createServerContext(dir);
+	const { server } = createLearnHarnessMcpServer(ctx);
+	const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+	const client = new Client({ name: "graph-org-test", version: "1.0.0" });
+	await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+
+	try {
+		const ses = await client.callTool({
+			name: "session_start",
+			arguments: { kind: "teaching", title: "Linear Algebra" },
+		});
+		const sesId = (ses.structuredContent as { sessionId: string }).sessionId;
+
+		await client.callTool({
+			name: "graph_merge_findings",
+			arguments: {
+				sourceId: sesId,
+				findings: {
+					propositions: [{ id: "p1", name: "Basis", statement: "A basis is linearly independent and spanning.", aliases: [] }],
+					chains: [],
+				},
+				verdicts: { links: [] },
+			},
+		});
+
+		const nodes = getGraph(ctx.graphStore).nodes;
+		const nodeId = nodes[0]!.id;
+
+		// Save custom dragged position
+		const savePos = await client.callTool({
+			name: "graph_save_positions",
+			arguments: { positions: { [nodeId]: { x: 123.5, y: -45.5 } } },
+		});
+		assert.notEqual(savePos.isError, true);
+		assert.deepEqual(ctx.graphStore.readPositions()[nodeId], { x: 123.5, y: -45.5 });
+
+		// Create folder -> rename folder -> move source into folder -> rename source -> move out -> delete folder
+		const createFld = await client.callTool({
+			name: "graph_organize_sources",
+			arguments: { action: "create-folder", name: "Math", parentId: null },
+		});
+		assert.notEqual(createFld.isError, true);
+		const fldId = (
+			createFld.structuredContent as {
+				sourceDirectory: { organization: { folders: Array<{ id: string; name: string }> } };
+			}
+		).sourceDirectory.organization.folders[0]!.id;
+
+		const renameFld = await client.callTool({
+			name: "graph_organize_sources",
+			arguments: { action: "rename-folder", id: fldId, name: "Algebra" },
+		});
+		assert.notEqual(renameFld.isError, true);
+
+		const moveSrc = await client.callTool({
+			name: "graph_organize_sources",
+			arguments: { action: "move", kind: "source", id: sesId, parentId: fldId },
+		});
+		assert.notEqual(moveSrc.isError, true);
+
+		const renameSrc = await client.callTool({
+			name: "graph_organize_sources",
+			arguments: { action: "rename-source", id: sesId, name: "LA Foundations" },
+		});
+		assert.notEqual(renameSrc.isError, true);
+
+		const viewRes = await client.callTool({ name: "graph_view", arguments: {} });
+		const viewSc = viewRes.structuredContent as {
+			sourceDirectory: {
+				organization: {
+					folders: Array<{ id: string; name: string }>;
+					placements: Record<string, { folderId: string | null; name?: string }>;
+				};
+			};
+		};
+		assert.equal(viewSc.sourceDirectory.organization.folders[0]?.name, "Algebra");
+		assert.equal(viewSc.sourceDirectory.organization.placements[sesId]?.folderId, fldId);
+		assert.equal(viewSc.sourceDirectory.organization.placements[sesId]?.name, "LA Foundations");
+
+		// Move source back to root, then delete empty folder
+		await client.callTool({
+			name: "graph_organize_sources",
+			arguments: { action: "move", kind: "source", id: sesId, parentId: null },
+		});
+		const delFld = await client.callTool({
+			name: "graph_organize_sources",
+			arguments: { action: "delete-folder", id: fldId },
+		});
+		assert.notEqual(delFld.isError, true);
+		assert.equal(ctx.sourceOrganizationStore.read().folders.length, 0);
+	} finally {
+		await client.close();
+		await server.close();
+		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });
