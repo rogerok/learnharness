@@ -170,9 +170,21 @@ async function scanPage(page: PDFPageProxy, signal?: AbortSignal): Promise<PageS
 
 /** Whether a page without text draws a picture. Asked only of such pages: building the operator list
  * was two thirds of the conversion time when every page paid for it. */
+async function loadPdfjsModule() {
+	const fs = await import("node:fs");
+	const path = await import("node:path");
+	const { pathToFileURL } = await import("node:url");
+	const { ROOT } = await import("../config.ts");
+	const distCandidate = path.join(ROOT, "dist", "pdfjs-dist", "legacy", "build", "pdf.mjs");
+	if (fs.existsSync(distCandidate)) {
+		return import(pathToFileURL(distCandidate).href);
+	}
+	return import("pdfjs-dist/legacy/build/pdf.mjs");
+}
+
 async function drawsImage(page: PDFPageProxy, signal?: AbortSignal): Promise<boolean> {
 	signal?.throwIfAborted();
-	const { OPS } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	const { OPS } = await loadPdfjsModule();
 	signal?.throwIfAborted();
 	const imageOps = new Set([
 		OPS.paintImageXObject,

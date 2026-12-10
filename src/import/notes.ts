@@ -1,6 +1,8 @@
 import * as crypto from "node:crypto";
+import * as fsSync from "node:fs";
 import * as fs from "node:fs/promises";
 import * as path from "node:path";
+import { pathToFileURL } from "node:url";
 import { ROOT } from "../config.ts";
 import { documentToMarkdown, joinPages } from "./pdf-markdown.ts";
 
@@ -13,12 +15,26 @@ export const IMPORT_EXTENSIONS = new RegExp(`\\.(?:${IMPORT_EXTENSION_NAMES.join
 export const UNSUPPORTED_TYPE_MESSAGE = "This file type isn't supported. Use text, Markdown, or PDF.";
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d] as const; // "%PDF-"
 
+function pdfjsRootDir(): string {
+	const distCandidate = path.join(ROOT, "dist", "pdfjs-dist");
+	if (fsSync.existsSync(distCandidate)) return distCandidate;
+	return path.join(ROOT, "node_modules", "pdfjs-dist");
+}
+
 function standardFontsDir(): string {
-	return path.join(ROOT, "node_modules", "pdfjs-dist", "standard_fonts") + "/";
+	return path.join(pdfjsRootDir(), "standard_fonts") + "/";
 }
 
 function pdfWasmDir(): string {
-	return path.join(ROOT, "node_modules", "pdfjs-dist", "wasm") + "/";
+	return path.join(pdfjsRootDir(), "wasm") + "/";
+}
+
+async function loadPdfjs() {
+	const distEntry = path.join(ROOT, "dist", "pdfjs-dist", "legacy", "build", "pdf.mjs");
+	if (fsSync.existsSync(distEntry)) {
+		return import(pathToFileURL(distEntry).href) as Promise<typeof import("pdfjs-dist/legacy/build/pdf.mjs")>;
+	}
+	return import("pdfjs-dist/legacy/build/pdf.mjs");
 }
 
 export function sourceIdForPath(filePath: string): string {
@@ -84,7 +100,7 @@ export async function readAndPrepareNotesFile(
 		return { sourceId, filePath: sourceKey, text, chunks };
 	}
 
-	const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+	const pdfjs = await loadPdfjs();
 	const loadingTask = pdfjs.getDocument({
 		data: bytes,
 		standardFontDataUrl: standardFontsDir(),

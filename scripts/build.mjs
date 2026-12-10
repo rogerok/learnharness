@@ -61,4 +61,15 @@ for (const view of uiViews) {
 	fs.writeFileSync(path.join(UI_DEST, view.out), html, "utf-8");
 }
 
-console.log(`Built dist/mcp-server.mjs and ${uiViews.length} single-file MCP App HTML views in dist/ui/`);
+// Bundle minimal pdfjs-dist runtime assets (no source maps) so installed plugin works without node_modules
+const pdfSrc = path.join(ROOT, "node_modules", "pdfjs-dist");
+const pdfDest = path.join(DIST, "pdfjs-dist");
+const pdfLegacyDest = path.join(pdfDest, "legacy", "build");
+fs.mkdirSync(pdfLegacyDest, { recursive: true });
+for (const file of ["pdf.mjs", "pdf.worker.mjs"]) {
+	fs.copyFileSync(path.join(pdfSrc, "legacy", "build", file), path.join(pdfLegacyDest, file));
+}
+fs.cpSync(path.join(pdfSrc, "standard_fonts"), path.join(pdfDest, "standard_fonts"), { recursive: true });
+fs.cpSync(path.join(pdfSrc, "wasm"), path.join(pdfDest, "wasm"), { recursive: true });
+
+console.log(`Built dist/mcp-server.mjs, ${uiViews.length} MCP App HTML views, and standalone pdfjs-dist runtime in dist/`);
