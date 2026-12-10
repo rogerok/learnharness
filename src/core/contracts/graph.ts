@@ -18,7 +18,32 @@
  */
 // ─── Knowledge graph (vision §1 — global, cross-session) ────────────────────
 
-import type { CallUsage, ExtractionRunUsage } from "./chat.ts";
+export type ChatKind = "teach" | "practice";
+
+export interface CallUsage {
+	inputTokens: number | undefined;
+	outputTokens: number | undefined;
+	cacheReadTokens: number | undefined;
+	cacheWriteTokens: number | undefined;
+	cacheWrite1hTokens?: number;
+	reasoningTokens: number | undefined;
+}
+
+export interface ExtractionStageUsage {
+	model: string;
+	steps: CallUsage[];
+}
+
+export interface ExtractionRunUsage {
+	startedAt: number;
+	at: string;
+	durationMs: number;
+	stats?: EmissionStats;
+	stages: {
+		extractor: ExtractionStageUsage;
+		auditor: ExtractionStageUsage;
+	};
+}
 
 /** Directed relation derived from stored reasoning chains, not an independent
  * ledger record. Canvas edges connect a single premise directly to its

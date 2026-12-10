@@ -19,8 +19,6 @@
 
 import { Type, type Static } from "typebox";
 import { stripModelValueDebris } from "./value-debris.ts";
-import { expandCitationsForModel } from "./citations.ts";
-import type { PluginSubmissionImages } from "./plugin-submissions.ts";
 
 // ─── shared types ───────────────────────────────────────────────────────────
 
@@ -465,8 +463,6 @@ export interface QuestionAnswerData {
 	 *  2026-10-03) — a separate channel from `thinking`, captured by the
 	 *  reading field and riding the check answer. Absent when empty. */
 	readingThinking?: string;
-	/** Host-owned explicit image channels; never inferred from text or paths. */
-	images?: PluginSubmissionImages;
 	confidence?: number; // quiz only: the learner's stated probability (0-100, raw) that his selected answer is correct — never sent on "I don't know" (owner, 2026-10-01)
 	correct?: boolean; // quiz only
 	correctIndices?: number[]; // quiz only (rendering)
@@ -827,19 +823,12 @@ export function compactAnswerForModel(ad: QuestionAnswerData): Record<string, un
 			const letter = displayedOptionLetter(ad.optionOrder, a.index);
 			return { index: a.index, label: a.label, ...(letter ? { letter } : {}) };
 		});
-	if (ad.text) out.text = expandCitationsForModel(ad.text);
-	if (ad.other) out.other = expandCitationsForModel(ad.other);
-	// The verdict + stated confidence are the learner's PERFORMANCE — new
-	// information the model needs for its next move. (dontKnow implies
-	// incorrect and carries no confidence: both stay implicit.)
+	if (ad.text) out.text = ad.text;
+	if (ad.other) out.other = ad.other;
 	if (ad.correct !== undefined && !ad.dontKnow) out.correct = ad.correct;
 	if (ad.confidence !== undefined) out.confidence = ad.confidence;
-	// Two DISTINCT thinking channels, clearly keyed so the model never
-	// conflates them (owner 2026-10-03): reasoning on the question vs
-	// thinking while reading the teaching. `note` is the pre-rename key —
-	// old records replay through here too, so both feed `thinking`.
 	const thinking = ad.thinking ?? ad.note;
-	if (thinking) out.thinking = expandCitationsForModel(thinking);
-	if (ad.readingThinking) out.thinkingWhileReading = expandCitationsForModel(ad.readingThinking);
+	if (thinking) out.thinking = thinking;
+	if (ad.readingThinking) out.thinkingWhileReading = ad.readingThinking;
 	return out;
 }

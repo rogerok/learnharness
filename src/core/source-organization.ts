@@ -1,4 +1,4 @@
-import type { ChatKind } from "./contracts/chat.ts";
+import type { ChatKind } from "./contracts/graph.ts";
 
 /** Source organization is presentation metadata, never graph/extraction identity.
  * A source has one parent; folders have stable IDs independent of names/paths. */

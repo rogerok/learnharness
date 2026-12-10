@@ -1,88 +1,54 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/lh_banner_dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/lh_banner_light.png">
-    <img src="docs/assets/lh_banner_light.png" alt="LearnHarness" width="640">
-  </picture>
-</p>
+# LearnHarness for Google Antigravity
 
-<p align="center"><strong>An agent harness for learning.</strong></p>
+**An adaptive learning, deliberate practice, and persistent knowledge-graph plugin for Google Antigravity (App, CLI, and IDE).**
 
-<p align="center">
-  <a href="https://learnharness.ai">Download</a> ·
-  <a href="#how-it-works">How it works</a> ·
-  <a href="docs/README.md">Documentation</a> ·
-  <a href="https://github.com/amosblomqvist/learnharness/issues">Issues</a> ·
-  <a href="https://discord.gg/5tCHHQEB2e">Discord</a>
-</p>
+LearnHarness runs **natively inside unmodified Google Antigravity** using your Antigravity subscription — no external API keys, no custom model proxy, and no credential extraction.
 
-LearnHarness uses AI agents to plan and teach lessons from your current understanding to your goal. It builds a detailed picture of what you understand and how you reason. That picture is updated as you learn.
+## How It Works
 
-Instead of just giving you an explanation, it uses your answers and thinking to decide what you need next. Teaching builds understanding one reasoning step at a time. Practice makes it usable. A persistent knowledge graph carries it across sessions.
+- **Adaptive Teaching (`/teach` or `tutor` agent):**
+  1. **Probe (`probe`, `recall`, `probe_done`):** Brackets what you can reliably reason from and where your understanding ends.
+  2. **Plan (`plan_init`):** Builds a live Mermaid dependency DAG rendered in Antigravity App's side panel (`aux_pane`), tracking `visited`, `current`, and `upcoming` nodes automatically.
+  3. **Teach (`quiz`, `explain`):** Moves one reasoning step at a time using a **predict → teach → check** cycle, with interactive cards supporting **Think out loud**, **Confidence** calibration, and collapsed understanding checks.
+- **Deliberate Practice (`/practice` or `practitioner` agent):**
+  - Poses committed problems (`problem`) across `recall`, `discrimination`, and `composition` modes with hidden `modelSolution` commitments, `R0`–`R5` hint-ladder nudges, honest verdicts (`conclude`), and fresh-surface retests.
+- **Persistent Knowledge Graph (`/knowledge-graph`, `/import-notes`):**
+  - Stores propositions, aliases, provenance, and joint-entailment reasoning chains in durable JSONL ledgers (`nodes.jsonl`, `chains.jsonl`, `sessions.jsonl`, `coverage.jsonl`) under `${PLUGIN_DATA}` (or `LH_DATA_DIR`).
+  - Imports local Markdown, text, LaTeX, and PDF files (`notes_prepare_import`) via sequential digest-aware extraction (`graph-extractor` → `graph-auditor` → `graph_merge_findings`).
+  - Renders an interactive **Knowledge Graph** explorer in Antigravity App's side panel and full-page Plugins view (`graph_view`).
 
-![LearnHarness teaching session](docs/assets/teaching-session.png)
+## Installation
 
-## How it works
-
-1. **Measure.** Before teaching, the agent finds where your understanding ends on each part the lesson depends on. Your answers, confidence, and thinking show it where to start.
-2. **Plan.** It works out a dependency map from that starting point to your goal. You can see the plan, and the lesson adapts when your understanding turns out different.
-3. **Teach.** Each step builds on something you already understand. You predict, get an explanation, and check your understanding. Confusions are repaired before anything is built on them. The aim is for the goal to feel obviously true, not merely familiar.
-4. **Practice.** Separate sessions pose varied problems that require the right knowledge to come to mind without being named first. Problems and hints adapt to your reasoning.
-
-**Think out loud.** The thinking fields let you explain your reasoning, uncertainties, and reactions in your own words. This is how the agent gets a detailed picture rather than just a record of right and wrong answers. You can type or use dictation.
-
-**Bring your files.** In the desktop app, attach PDFs, photos, or any other file with the paperclip, or drag them in. The file stays where it is: the message carries its path, and the agent reads it from there.
-
-The agent can also research questions in the background, create visual explanations, show your own images in the lesson and mark them up with arrows and labels (including figures it crops straight out of your PDFs, such as lecture slides), and build interactive demonstrations.
-
-## Knowledge that carries forward
-
-What you are taught accumulates as propositions and reasoning chains: individual claims and the premises that lead to them. The graph shows this structure, with links back to the source sessions. You can also import notes.
-
-Future teaching sessions can read the graph instead of starting from scratch. Practice sessions can draw their material from it. It stores the ideas and their connections, not ratings of your ability.
-
-![LearnHarness knowledge graph](docs/assets/knowledge-graph.png)
-
-## Download and get started
-
-**[Download from learnharness.ai](https://learnharness.ai)** · [GitHub Releases](https://github.com/amosblomqvist/learnharness/releases)
-
-- **macOS (Apple Silicon):** signed and notarized DMG. Drag the app to Applications.
-- **Windows (x64):** run the installer. It is currently unsigned; Windows may show an “unknown publisher” or SmartScreen warning.
-- **Linux (x64):** make the AppImage executable and open it, or install the Debian/Ubuntu `.deb`.
-
-Choose your models, then start a session with what you want to understand. You can use provider API keys, supported subscription connections in the desktop app, an installed [Claude Code CLI](docs/claude-code.md), or a [custom OpenAI-compatible endpoint](docs/custom-providers.md), including a local model server. Dictation supports cloud services, a custom transcription server, and on-device Parakeet with an explicitly downloaded speech model. Web search uses separate service keys. Web research can use a Tavily, Brave, Exa, Firecrawl, or Ollama key in Settings → Providers → Search. Ollama search uses its hosted service, not a local model server.
-
-See [Getting started](docs/getting-started.md) for model setup, dictation, files, and notes imports, and [context, caching, and costs](docs/compaction-accounting.md) for advanced cache preferences.
-
-All three platforms support in-app updates.
-
-## Your keys, your data
-
-- **Your keys and models.** No LearnHarness subscription or markup. Billing depends on your provider, CLI configuration, subscription, or local setup. The live cost meter estimates known API costs, not subscription, CLI, or custom-endpoint charges.
-- **Local storage.** Your chats, graph, settings, and API keys live on your machine. Learning records are plain files you can inspect.
-- **External services.** Models run through your configured providers. Model requests send the context needed for the task; web research and dictation also contact external services. Local storage does not mean offline processing.
-- **Inspectable behavior.** System prompts are visible and editable. The app is open source under the AGPL-3.0 license.
-
-## Development and support
+Prerequisites: Node.js 22+ and Google Antigravity (`agy` CLI / Antigravity App).
 
 ```bash
 npm ci
-npm run plugins:setup
-npm run dev        # http://localhost:3000
-npm test           # fixtures and fake providers
+npm run build
+agy plugin validate --strict .
+agy plugin install .
+agy plugin list
 ```
 
-See the [documentation index](docs/README.md) for all guides, [development](docs/development.md) for setup and checks, [architecture](docs/architecture.md) for the runtime, [keyboard shortcuts](docs/keyboard.md), [themes](docs/themes.md) for the theme file format, and [desktop builds and releases](docs/desktop-release.md).
+After installing:
+- In **Antigravity App**, invoke `/teach`, `/practice`, `/import-notes`, or `/knowledge-graph`, or open **Knowledge Graph** from the **Plugins** sidebar.
+- In **Antigravity CLI**, run `agy --agent tutor`, `agy --agent practitioner`, or use `/teach` and `/practice` — every MCP tool includes plain-text fallbacks for CLI use.
 
-For trusted local plugins, start with the [authoring guide and capability map](docs/plugin-authoring.md). It links the question, practice-problem, submission, view-context and UI contracts. Use [`examples/plugins/`](examples/plugins/) for small runnable templates, [`plugins/`](plugins/) for feature source projects, and the [host architecture](docs/plugin-architecture.md) for internals.
+## Terms of Service Compliance
 
-Questions, bug reports, and feature requests: [GitHub Issues](https://github.com/amosblomqvist/learnharness/issues).
+This plugin is designed strictly around **Section 6 of the Google Antigravity Additional Terms of Service**:
+- **No credential extraction:** Never reads, stores, or transmits Antigravity OAuth tokens or keychain data.
+- **No raw model proxy:** Removes all external agent loops and provider adapters; Antigravity itself executes all model inference and subagents (`tutor`, `practitioner`, `graph-extractor`, `graph-auditor`) through official plugin extension mechanisms (`plugin.json`, `mcp_config.json`, `ui://` MCP Apps, `agents/`, `skills/`, `rules/`).
+- **Local single-user data:** Session state and knowledge-graph ledgers stay locally in `${PLUGIN_DATA}` (or `LH_DATA_DIR`).
 
-Security vulnerabilities: report privately as described in [SECURITY.md](SECURITY.md), not in public issues.
+## Development & Tests
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
+npm test
+```
 
 ## License
 
-[AGPL-3.0](LICENSE)
-
-The app is free and open forever. If we ever charge for anything, it will be for convenience — managed keys, hosting — never for features you can run locally.
+[AGPL-3.0-only](LICENSE)

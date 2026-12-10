@@ -85,71 +85,32 @@ export function derivePlanStatuses(tree: PlanTree, messages: readonly PartsCarri
 	// duplicates collapsed (several checks on one node = one stay on it)
 	for (const m of messages) {
 		for (const part of m.parts) {
-			// Either quizzing tool (quiz/explain) tags position — the mechanic
-			// is a settings switch; the fold recognizes both (owner 2026-09-27).
-			const snapshot = posedPluginQuestionOfPart(part);
-			if (part.pluginQuestion !== undefined ? snapshot?.variant !== "teach" : part.type !== "tool-quiz" && part.type !== "tool-explain") continue;
-			const nodeId = ((snapshot?.input ?? part.input) as { nodeId?: unknown } | undefined)?.nodeId;
+			if (part.type !== "tool-quiz" && part.type !== "tool-explain") continue;
+			const nodeId = (part.input as { nodeId?: unknown } | undefined)?.nodeId;
 			if (typeof nodeId !== "string" || !ids.has(nodeId)) continue; // untagged/unknown — moves nothing
 			if (runs.at(-1) !== nodeId) runs.push(nodeId);
 		}
 	}
 	const current = runs.at(-1) ?? null;
-	// Visited = been there in an EARLIER stay: everything before the current
-	// run. A revisit (a→b→a) puts a in visited AND current — current wins at
-	// render (derivedNodeStatus), visited records it has been left before.
 	const visited = new Set(runs.slice(0, -1));
 	return { current, visited };
 }
 
-/**
- * The plan tool result (author-once protocol, 2026-09-03): ONE server-side
- * tool, plan_init (tools/plan.ts) — a mermaid `graph TD` block canonicalized
- * into the structured tree, called once at the probe→teach seam and
- * re-callable to rewrite. The former mutation/tracking tools are gone:
- * statuses derive from check outcomes (derivePlanStatuses above), so the
- * tree carries structure, never progress. The tree panel still derives its
- * display from the LATEST plan tool output in the transcript — plus the
- * derived statuses — with no separate state channel.
- */
-export interface PlanToolResult {
-	ok: boolean;
-	error?: string;
-	/** The saved tree — SUCCESS results only (owner, context diet
-	 *  2026-10-09): this is the record/UI-facing `details` value. The
-	 *  agent-facing content never carries it — content is the validated
-	 *  nodeIds + reminder; failures carry just the error. The plan
-	 *  popup's latestTree seam reads this field. */
-	tree?: PlanTree;
-}
-
-
-// ─── the native fold (Wave D: derivePlanStatuses over LhMessage[]) ───────────
-
-import type { LhMessage } from "../native-messages.ts";
-import { posedPluginQuestionOfPart } from "../tool-parts.ts";
-import { readPluginQuestionMessageAnnotation } from "../plugin-questions.ts";
-
-/** The same derivation over the NATIVE record: quiz CALLS only (any state —
- *  a dangling call still moves position; results feed nothing). */
-export function derivePlanStatusesLh(tree: PlanTree, messages: readonly LhMessage[]): DerivedPlanStatuses {
+/** Derive plan statuses directly from a list of tagged quiz/explain nodeIds. */
+export function derivePlanStatusesFromNodeIds(tree: PlanTree, taggedNodeIds: readonly string[]): DerivedPlanStatuses {
 	const ids = new Set(tree.nodes.map((n) => n.id));
 	const runs: string[] = [];
-	for (const m of messages) {
-		if ((m as { role?: string }).role !== "assistant") continue;
-		const content = (m as { content?: unknown }).content;
-		if (!Array.isArray(content)) continue;
-		for (const [contentIndex, block] of (content as Array<{ type?: string; name?: string; arguments?: unknown }>).entries()) {
-			const annotation = readPluginQuestionMessageAnnotation(m, contentIndex);
-			if (block.type !== "toolCall") continue;
-			if (annotation.status !== "absent" ? annotation.status !== "posed" || annotation.snapshot.variant !== "teach" : block.name !== "quiz" && block.name !== "explain") continue;
-			const input = annotation.status === "posed" ? annotation.snapshot.input : block.arguments;
-			const nodeId = (input as { nodeId?: unknown } | undefined)?.nodeId;
-			if (typeof nodeId !== "string" || !ids.has(nodeId)) continue;
-			if (runs.at(-1) !== nodeId) runs.push(nodeId);
-		}
+	for (const nodeId of taggedNodeIds) {
+		if (!ids.has(nodeId)) continue;
+		if (runs.at(-1) !== nodeId) runs.push(nodeId);
 	}
 	const current = runs.at(-1) ?? null;
 	const visited = new Set(runs.slice(0, -1));
 	return { current, visited };
+}
+
+export interface PlanToolResult {
+	ok: boolean;
+	error?: string;
+	tree?: PlanTree;
 }

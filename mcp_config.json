@@ -1,0 +1,11 @@
+{
+	"mcpServers": {
+		"learnharness": {
+			"command": "node",
+			"args": ["${PLUGIN_ROOT}/dist/mcp-server.mjs"],
+			"env": {
+				"LH_DATA_DIR": "${PLUGIN_DATA}"
+			}
+		}
+	}
+}

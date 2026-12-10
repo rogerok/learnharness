@@ -1,0 +1,27 @@
+{
+	"$schema": "https://antigravity.google/schemas/v1/plugin.json",
+	"name": "learnharness",
+	"displayName": "LearnHarness",
+	"version": "1.0.0",
+	"description": "Adaptive teaching, deliberate practice, and a persistent knowledge graph with interactive MCP App cards.",
+	"logo": "assets/logo.svg",
+	"suggestedPrompts": [
+		"Teach me a new topic step by step using LearnHarness (/teach)",
+		"Start a practice session from my knowledge graph (/practice)",
+		"Import my notes or PDF into the knowledge graph (/import-notes)"
+	],
+	"author": {
+		"name": "Amos Blomqvist",
+		"url": "https://github.com/amosblomqvist/learnharness"
+	},
+	"homepage": "https://github.com/amosblomqvist/learnharness",
+	"repository": "https://github.com/amosblomqvist/learnharness",
+	"license": "AGPL-3.0-only",
+	"keywords": [
+		"learning",
+		"teaching",
+		"practice",
+		"knowledge-graph",
+		"study"
+	]
+}
