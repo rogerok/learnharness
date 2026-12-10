@@ -68,6 +68,10 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 			assert.equal(first.mimeType, "text/html;profile=mcp-app");
 			assert.ok(first.text?.includes("<!doctype html>"));
 			assert.ok(first.text?.includes("<script>"));
+			assert.ok(Buffer.byteLength(first.text ?? "", "utf-8") < 10 * 1024 * 1024);
+			if (r.uri !== "ui://learnharness/plan-panel.html") {
+				assert.ok(first.text?.includes("hljs-keyword"));
+			}
 		}
 
 		// End-to-end graph merge & view over stdio

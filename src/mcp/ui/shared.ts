@@ -5,6 +5,7 @@ import {
 	applyHostStyleVariables,
 	type McpUiHostContext,
 } from "@modelcontextprotocol/ext-apps";
+import hljs from "highlight.js/lib/common";
 
 export const BASE_CSS = `
 :root {
@@ -26,6 +27,33 @@ export const BASE_CSS = `
   --lh-radius: 10px;
   --lh-font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   --lh-mono: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  --hljs-kw: #cf222e;
+  --hljs-str: #0a3069;
+  --hljs-com: #6e7781;
+  --hljs-num: #0550ae;
+  --hljs-fn: #8250df;
+  --hljs-type: #953800;
+  --hljs-var: #24292f;
+  --hljs-attr: #116329;
+  --hljs-meta: #0550ae;
+}
+:root[data-theme="dark"] {
+  --lh-bg: var(--color-background-primary, #16181d);
+  --lh-bg-2: var(--color-background-secondary, #1e2128);
+  --lh-bg-3: var(--color-background-tertiary, #272b34);
+  --lh-fg: var(--color-text-primary, #f1f5f9);
+  --lh-fg-muted: var(--color-text-secondary, #94a3b8);
+  --lh-border: var(--color-border-primary, rgba(148, 163, 184, 0.24));
+  --lh-accent: var(--color-accent-primary, #3b82f6);
+  --hljs-kw: #ff7b72;
+  --hljs-str: #a5d6ff;
+  --hljs-com: #8b949e;
+  --hljs-num: #79c0ff;
+  --hljs-fn: #d2a8ff;
+  --hljs-type: #ffa657;
+  --hljs-var: #e6edf3;
+  --hljs-attr: #7ee787;
+  --hljs-meta: #79c0ff;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -36,6 +64,15 @@ export const BASE_CSS = `
     --lh-fg-muted: var(--color-text-secondary, #94a3b8);
     --lh-border: var(--color-border-primary, rgba(148, 163, 184, 0.24));
     --lh-accent: var(--color-accent-primary, #3b82f6);
+    --hljs-kw: #ff7b72;
+    --hljs-str: #a5d6ff;
+    --hljs-com: #8b949e;
+    --hljs-num: #79c0ff;
+    --hljs-fn: #d2a8ff;
+    --hljs-type: #ffa657;
+    --hljs-var: #e6edf3;
+    --hljs-attr: #7ee787;
+    --hljs-meta: #79c0ff;
   }
 }
 * { box-sizing: border-box; }
@@ -80,14 +117,39 @@ html, body {
 .lh-muted { color: var(--lh-fg-muted); font-size: 12.5px; }
 .lh-prose p { margin: 0 0 8px 0; }
 .lh-prose p:last-child { margin-bottom: 0; }
-.lh-prose pre {
-  background: var(--lh-bg-2);
+.lh-code-wrap {
+  margin: 8px 0;
   border: 1px solid var(--lh-border);
-  border-radius: 6px;
-  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--lh-bg-2);
+  overflow: hidden;
+}
+.lh-code-wrap:first-child { margin-top: 0; }
+.lh-code-wrap:last-child { margin-bottom: 0; }
+.lh-code-lang {
+  font-family: var(--lh-mono);
+  font-size: 11px;
+  color: var(--lh-fg-muted);
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--lh-border);
+  background: var(--lh-bg-3);
+  text-transform: lowercase;
+}
+.lh-prose pre {
+  margin: 0;
+  background: transparent;
+  border: none;
+  padding: 10px 12px;
   overflow-x: auto;
   font-family: var(--lh-mono);
   font-size: 12.5px;
+  line-height: 1.5;
+}
+.lh-prose pre code {
+  background: transparent;
+  padding: 0;
+  border-radius: 0;
+  font-size: inherit;
 }
 .lh-prose code {
   font-family: var(--lh-mono);
@@ -96,6 +158,18 @@ html, body {
   border-radius: 4px;
   font-size: 0.92em;
 }
+.hljs-keyword, .hljs-selector-tag, .hljs-operator { color: var(--hljs-kw); }
+.hljs-string, .hljs-regexp, .hljs-addition { color: var(--hljs-str); }
+.hljs-comment, .hljs-quote { color: var(--hljs-com); font-style: italic; }
+.hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--hljs-num); }
+.hljs-title, .hljs-section, .hljs-title.function_ { color: var(--hljs-fn); }
+.hljs-type, .hljs-built_in, .hljs-title.class_ { color: var(--hljs-type); }
+.hljs-variable, .hljs-template-variable, .hljs-property { color: var(--hljs-var); }
+.hljs-attr, .hljs-attribute, .hljs-selector-attr { color: var(--hljs-attr); }
+.hljs-meta, .hljs-doctag { color: var(--hljs-meta); }
+.hljs-deletion { color: var(--lh-err); }
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
 .lh-btn {
   appearance: none;
   border: 1px solid var(--lh-border);
@@ -143,18 +217,38 @@ export function escapeHtml(input: string): string {
 		.replace(/'/g, "&#39;");
 }
 
-/** Lightweight safe markdown formatter for cards (code blocks, inline code, bold, italics, paragraphs). */
+function highlightCode(code: string, langRaw: string): { html: string; language: string } {
+	const lang = langRaw.trim().toLowerCase();
+	const trimmed = code.replace(/\n$/, "");
+	try {
+		if (lang && hljs.getLanguage(lang)) {
+			const res = hljs.highlight(trimmed, { language: lang, ignoreIllegals: true });
+			return { html: res.value, language: lang };
+		}
+		if (!lang) {
+			const res = hljs.highlightAuto(trimmed);
+			return { html: res.value, language: res.language ?? "" };
+		}
+	} catch {
+		// fall back to escaped plain code
+	}
+	return { html: escapeHtml(trimmed), language: lang };
+}
+
+/** Safe markdown formatter for cards with highlight.js syntax highlighting on code blocks. */
 export function renderSimpleMarkdown(raw: string): string {
 	const text = raw.replace(/\r\n/g, "\n");
 	const chunks: string[] = [];
-	const fenceRe = /```([a-zA-Z0-9_-]*)\n([\s\S]*?)```/g;
+	const fenceRe = /```([^\n`]*)\n([\s\S]*?)```/g;
 	let last = 0;
 	let match: RegExpExecArray | null;
 	while ((match = fenceRe.exec(text)) !== null) {
 		if (match.index > last) {
 			chunks.push(formatInlineParagraphs(text.slice(last, match.index)));
 		}
-		chunks.push(`<pre><code>${escapeHtml(match[2] ?? "")}</code></pre>`);
+		const { html, language } = highlightCode(match[2] ?? "", match[1] ?? "");
+		const header = language ? `<div class="lh-code-lang">${escapeHtml(language)}</div>` : "";
+		chunks.push(`<div class="lh-code-wrap">${header}<pre><code class="hljs">${html}</code></pre></div>`);
 		last = match.index + match[0].length;
 	}
 	if (last < text.length) {
@@ -196,7 +290,6 @@ export function createConnectedApp(
 		applyContextTheme(app.getHostContext());
 		onReady?.(app);
 	}).catch(() => {
-		// In unit test or standalone browser preview without host bridge
 		onReady?.(app);
 	});
 	return app;

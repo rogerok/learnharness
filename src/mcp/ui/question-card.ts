@@ -40,6 +40,10 @@ const EXTRA_CSS = `
   background: var(--lh-bg-2);
   cursor: pointer;
 }
+.lh-opt input { margin-top: 4px; flex-shrink: 0; }
+.lh-opt-inner { display: flex; align-items: baseline; gap: 6px; flex: 1; min-width: 0; }
+.lh-opt-letter { font-weight: 600; flex-shrink: 0; }
+.lh-opt-text { flex: 1; min-width: 0; }
 .lh-opt.selected {
   border-color: var(--lh-accent);
   background: rgba(37, 99, 235, 0.08);
@@ -168,7 +172,7 @@ function render(): void {
 							const inputType = s.mode === "multi-select" ? "checkbox" : "radio";
 							return `<label class="${cls}">
                 <input type="${inputType}" name="lh-opt" data-val="${escapeHtml(opt.value)}" ${isSel ? "checked" : ""} ${isAnswered ? "disabled" : ""}>
-                <div><strong>${escapeHtml(opt.letter ?? String(opt.index))}.</strong> ${renderSimpleMarkdown(opt.label)}</div>
+                <div class="lh-opt-inner"><span class="lh-opt-letter">${escapeHtml(opt.letter ?? String(opt.index))}.</span><div class="lh-opt-text">${renderSimpleMarkdown(opt.label)}</div></div>
               </label>`;
 						})
 						.join("")}
