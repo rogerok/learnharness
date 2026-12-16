@@ -3,4 +3,5 @@ export const UI_URIS = {
 	problemCard: "ui://learnharness/problem-card.html",
 	planPanel: "ui://learnharness/plan-panel.html",
 	graphExplorer: "ui://learnharness/graph-explorer.html",
+	sandboxCard: "ui://learnharness/sandbox-card.html",
 } as const;

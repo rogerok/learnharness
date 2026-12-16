@@ -140,6 +140,29 @@ export interface UiStrings {
 	weakPrereqsLabel: string;
 	cogStatusLabel: (status: string) => string;
 	cognitiveUpdateLabel: string;
+
+	// Interactive sandbox (Predict -> Simulate)
+	waitingSandbox: string;
+	sandboxBadge: (kind: string) => string;
+	predictionGateTitle: string;
+	predictionPlaceholder: string;
+	unlockSandbox: string;
+	skipPrediction: string;
+	errNeedPrediction: string;
+	predictionLockedHint: string;
+	stepOf: (cur: number, total: number) => string;
+	prevStep: string;
+	nextStep: string;
+	playSteps: string;
+	pauseSteps: string;
+	stateVarsLabel: string;
+	resetDefaults: string;
+	sideBySide: string;
+	singleFocus: string;
+	worksWhenLabel: string;
+	breaksWhenLabel: string;
+	exampleLabel: string;
+	sandboxPredMessage: (choice: string, conf?: number, correct?: boolean) => string;
 }
 
 const RU: UiStrings = {
@@ -304,6 +327,37 @@ const RU: UiStrings = {
 			unassessed: "Не проверялось",
 		})[s] ?? s,
 	cognitiveUpdateLabel: "Обновление памяти (BKT / FSRS / FIRe)",
+
+	waitingSandbox: "Загрузка интерактивной песочницы…",
+	sandboxBadge: (k) =>
+		({
+			stepper: "Пошаговый разбор",
+			parametric: "Интерактивная симуляция",
+			compare: "Сравнение",
+		})[k] ?? k,
+	predictionGateTitle: "Прогноз перед запуском",
+	predictionPlaceholder: "Сформулируйте свой прогноз перед тем, как крутить симуляцию…",
+	unlockSandbox: "Зафиксировать прогноз и открыть",
+	skipPrediction: "Открыть без прогноза",
+	errNeedPrediction: "Выберите вариант или напишите прогноз (либо откройте без прогноза).",
+	predictionLockedHint: "Управление разблокируется сразу после прогноза.",
+	stepOf: (c, tot) => `Шаг ${c} из ${tot}`,
+	prevStep: "← Назад",
+	nextStep: "Вперёд →",
+	playSteps: "▶ Авто",
+	pauseSteps: "⏸ Пауза",
+	stateVarsLabel: "Состояние",
+	resetDefaults: "Сбросить",
+	sideBySide: "Рядом",
+	singleFocus: "По вкладкам",
+	worksWhenLabel: "Когда работает",
+	breaksWhenLabel: "Когда ломается",
+	exampleLabel: "Пример",
+	sandboxPredMessage: (choice, conf, correct) => {
+		const cStr = conf !== undefined ? ` (уверенность: ${conf}%)` : "";
+		const vStr = correct === undefined ? "" : correct ? " — ✓ Верно" : " — ✗ Неверно";
+		return `Прогноз в песочнице: ${choice}${cStr}${vStr}`;
+	},
 };
 
 const EN: UiStrings = {
@@ -461,6 +515,37 @@ const EN: UiStrings = {
 			unassessed: "Unassessed",
 		})[s] ?? s,
 	cognitiveUpdateLabel: "Memory update (BKT / FSRS / FIRe)",
+
+	waitingSandbox: "Loading interactive sandbox…",
+	sandboxBadge: (k) =>
+		({
+			stepper: "Step-by-step",
+			parametric: "Interactive simulation",
+			compare: "Comparison",
+		})[k] ?? k,
+	predictionGateTitle: "Predict before simulating",
+	predictionPlaceholder: "Write your prediction before unlocking the controls…",
+	unlockSandbox: "Lock prediction & unlock",
+	skipPrediction: "Explore directly",
+	errNeedPrediction: "Pick an option or enter a prediction (or click Explore directly).",
+	predictionLockedHint: "Controls unlock right after you commit your prediction.",
+	stepOf: (c, tot) => `Step ${c} of ${tot}`,
+	prevStep: "← Prev",
+	nextStep: "Next →",
+	playSteps: "▶ Play",
+	pauseSteps: "⏸ Pause",
+	stateVarsLabel: "State",
+	resetDefaults: "Reset",
+	sideBySide: "Side by side",
+	singleFocus: "Tabbed",
+	worksWhenLabel: "Works when",
+	breaksWhenLabel: "Breaks when",
+	exampleLabel: "Example",
+	sandboxPredMessage: (choice, conf, correct) => {
+		const cStr = conf !== undefined ? ` (confidence: ${conf}%)` : "";
+		const vStr = correct === undefined ? "" : correct ? " — ✓ Correct" : " — ✗ Incorrect";
+		return `Sandbox prediction: ${choice}${cStr}${vStr}`;
+	},
 };
 
 export function stringsFor(lang: UiLang): UiStrings {

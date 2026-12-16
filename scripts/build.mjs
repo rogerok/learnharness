@@ -51,6 +51,7 @@ const uiViews = [
 	{ entry: "problem-card.ts", out: "problem-card.html", title: "LearnHarness Practice Problem" },
 	{ entry: "plan-panel.ts", out: "plan-panel.html", title: "LearnHarness Lesson Plan" },
 	{ entry: "graph-explorer.ts", out: "graph-explorer.html", title: "LearnHarness Knowledge Graph" },
+	{ entry: "sandbox-card.ts", out: "sandbox-card.html", title: "LearnHarness Interactive Sandbox" },
 ];
 
 for (const view of uiViews) {

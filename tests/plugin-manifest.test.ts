@@ -38,7 +38,7 @@ test("Antigravity plugin manifest, MCP config, agents, skills, and rules match s
 		assert.ok(fm.description && fm.description.length > 0);
 	}
 
-	for (const skillDir of ["teach", "practice", "import-notes", "knowledge-graph"]) {
+	for (const skillDir of ["teach", "practice", "import-notes", "knowledge-graph", "unblock", "apply"]) {
 		const raw = fs.readFileSync(path.join(ROOT, "skills", skillDir, "SKILL.md"), "utf-8");
 		const fm = parseFrontmatter(raw);
 		assert.equal(fm.name, skillDir);

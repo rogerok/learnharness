@@ -40,6 +40,12 @@ export function registerUiResources(server: McpServer): void {
 			file: "graph-explorer.html",
 			description: "Interactive knowledge graph explorer for propositions, chains, and sources.",
 		},
+		{
+			name: "LearnHarness Interactive Sandbox",
+			uri: UI_URIS.sandboxCard,
+			file: "sandbox-card.html",
+			description: "Zero-dependency Predict -> Simulate interactive sandbox (stepper, parametric plot/sliders, contrast compare).",
+		},
 	];
 
 	for (const spec of specs) {

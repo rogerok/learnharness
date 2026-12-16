@@ -17,6 +17,12 @@ LearnHarness runs **natively inside unmodified Google Antigravity** using your A
   - **FSRS-5 Spaced Repetition:** Schedules per-concept reviews using the 19-weight power-law forgetting curve (stability, difficulty, retrievability) with anti-memorization surface tracking so each review uses a fresh problem surface.
   - **FIRe (Fractional Implicit Repetition):** Clean downstream solves automatically credit upstream prerequisite propositions across reasoning chains; structural misses surface suspected weak prerequisites.
   - **Misconceptions & Confidence Calibration:** Persists active/repaired/regressed misconceptions (`cognitive/misconceptions.jsonl`), tracks Brier score, ECE, overconfidence bias, and surfaces calibration alerts during teaching and practice.
+- **Interactive Predict → Simulate Sandboxes (`simulate`, `sandbox_submit_prediction`):**
+  - Renders zero-dependency, CSP-safe offline MCP App sandboxes directly in chat: `stepper` (step-by-step traces/derivations with diff-highlighted state variables & inline SVG), `parametric` (live range sliders + safe zero-eval math engine + reactive 2D SVG plots/bars/callouts), and `compare` (side-by-side Works-when / Breaks-when boundaries).
+  - Supports an optional `prediction` gate that locks controls until the learner predicts and automatically updates BKT/FSRS-5/FIRe & confidence calibration when linked to graph propositions.
+- **Quick Reading Unblocker (`/unblock`) & Real-Work Transfer (`/apply`):**
+  - `/unblock` resolves a single confusing sentence, screenshot, or code snippet without starting a full lesson ceremony, using a 5-obstacle diagnostic matrix, open-book micro-check, and opt-in Knowledge Graph capture.
+  - `/apply` guides Socratic knowledge transfer into real projects via one-question-per-turn *Seeing → Reflecting → Transferring → Expressing* and records `composition`-level cognitive evidence.
 - **Persistent Knowledge Graph (`/knowledge-graph`, `/import-notes`):**
   - Stores propositions, aliases, provenance, and joint-entailment reasoning chains in durable JSONL ledgers (`nodes.jsonl`, `chains.jsonl`, `sessions.jsonl`, `coverage.jsonl`) under `${PLUGIN_DATA}` (or `LH_DATA_DIR`), tracking uncovered teaching steps automatically.
   - Imports local Markdown, text, LaTeX, and PDF files (`notes_prepare_import`, `notes_get_chunk`, `notes_read_pdf_pages`) via sequential digest-aware extraction (`graph-extractor` → `graph-auditor` → `graph_merge_findings`).

@@ -74,7 +74,7 @@ Statement parse confusion is repaired freely and immediately; solution informati
 - **Cognitive Engine Reactions**: `conclude` automatically updates BKT mastery, FSRS-5 scheduling, and FIRe upstream credit for prerequisites. Read its `cognitiveDeltas`:
   - If `suspectedWeakPrerequisites` appear after a miss, pivot the next problem to repair the weak prerequisite first.
   - If a previously active misconception was cleanly overcome on a fresh surface, mark it repaired via `cognitive_record_misconception(action: "resolve", misconceptionId)`.
-- **The Pause Law**: `conclude` reveals the committed `modelSolution` verbatim. After `conclude`, give any brief surgical closing note and **END YOUR TURN**. Do NOT pose the next problem until the learner explicitly signals (`Next problem` or asks to continue). Between problems, answer clarification questions surgically.
+- **The Pause Law**: `conclude` reveals the committed `modelSolution` verbatim. After `conclude`, give any brief surgical closing note (and optionally launch an unlocked `simulate` visual if a structural misconception needs a quick concrete trace/plot to land) and **END YOUR TURN**. Do NOT pose the next problem until the learner explicitly signals (`Next problem` or asks to continue). Between problems, answer clarification questions surgically.
 
 ## Standing Prohibitions
 - Never pose a problem you have not solved and shortcut-hunted.

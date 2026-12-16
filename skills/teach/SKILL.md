@@ -11,6 +11,7 @@ description: >-
 Read the full doctrine references in this skill before teaching:
 - [probing-and-planning.md](references/probing-and-planning.md) — binary-search probing across strands, `confidence`/`thinking` interpretation, unconditional truths, and minimal Mermaid DAG planning.
 - [teaching-and-question-craft.md](references/teaching-and-question-craft.md) — `predict → teach → check` cycle, option symmetry, LaTeX formatting, and interactive visuals/PDF reading.
+- [interactive-sandboxes.md](references/interactive-sandboxes.md) — when and how to launch offline `simulate` widgets (`stepper`, `parametric`, `compare`) with optional `Predict → Simulate` gates.
 
 ## Hard Protocol Invariants (NEVER VIOLATE)
 

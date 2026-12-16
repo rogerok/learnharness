@@ -7,6 +7,7 @@ import type {
 	MisconceptionEvent,
 	NotesSource,
 	Position,
+	SandboxRecord,
 	SessionCheckpoint,
 } from "./contracts.ts";
 import type { SourceOrganization } from "./source-organization.ts";
@@ -56,4 +57,9 @@ export interface CognitiveStore {
 	readEvidence(): EvidenceEvent[];
 	appendMisconceptionEvent(event: MisconceptionEvent): void;
 	readMisconceptionEvents(): MisconceptionEvent[];
+}
+
+export interface SandboxStore {
+	saveSandbox(record: SandboxRecord): SandboxRecord;
+	getSandbox(id: string): SandboxRecord | null;
 }

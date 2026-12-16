@@ -59,6 +59,9 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 			"cognitive_record_evidence",
 			"cognitive_record_misconception",
 			"cognitive_calibration",
+			"simulate",
+			"sandbox_submit_prediction",
+			"sandbox_get_item",
 		]) {
 			assert.ok(toolMap.has(required), `Missing tool: ${required}`);
 		}
@@ -70,9 +73,9 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 		assert.equal(graphMeta["ui/resourceUri"], "ui://learnharness/graph-explorer.html");
 		assert.ok(graphMeta["com.google.antigravity/ui"]);
 
-		// Verify all 4 ui:// HTML resources load cleanly, embed offline KaTeX woff2 fonts, and stay under 10 MiB
+		// Verify all 5 ui:// HTML resources load cleanly, embed offline KaTeX woff2 fonts, and stay under 10 MiB
 		const resources = await client.listResources();
-		assert.equal(resources.resources.length, 4);
+		assert.equal(resources.resources.length, 5);
 		for (const r of resources.resources) {
 			assert.equal(r.mimeType, "text/html;profile=mcp-app");
 			const read = await client.readResource({ uri: r.uri });

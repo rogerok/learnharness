@@ -25,6 +25,7 @@ export function getDataPaths(dataRoot: string = resolveDataDir()) {
 		root: ROOT,
 		data: dataRoot,
 		sessions: path.join(dataRoot, "sessions"),
+		sandboxes: path.join(dataRoot, "sandboxes"),
 		graph: graphDir,
 		cognitive: cognitiveDir,
 		ledgerFiles: {
