@@ -12,6 +12,11 @@ LearnHarness runs **natively inside unmodified Google Antigravity** using your A
   3. **Teach (`quiz`, `explain`, `ask_user_question`):** Moves one reasoning step at a time using a **predict → teach → check** cycle, with interactive KaTeX/Markdown cards supporting **Think out loud**, **Confidence** calibration, keyboard shortcuts, and instant server-synced result cards.
 - **Deliberate Practice (`/practice` or `practitioner` agent):**
   - Poses committed problems (`problem`) across `recall`, `discrimination`, and `composition` modes with hidden `modelSolution` commitments, `R0`–`R5` hint-ladder nudges, honest verdicts (`conclude`), and fresh-surface retests.
+- **Cognitive Mastery Engine (`cognitive_due`, `cognitive_node_state`, `cognitive_record_evidence`, `cognitive_record_misconception`, `cognitive_calibration`):**
+  - **BKT (Bayesian Knowledge Tracing):** Tracks per-proposition latent mastery probability $P(L_t)$ with format-aware guess/slip rates, hint-rung partial credit (`R0`–`R5`), and confidence modulation (lucky-guess damping & hypercorrection tightening).
+  - **FSRS-5 Spaced Repetition:** Schedules per-concept reviews using the 19-weight power-law forgetting curve (stability, difficulty, retrievability) with anti-memorization surface tracking so each review uses a fresh problem surface.
+  - **FIRe (Fractional Implicit Repetition):** Clean downstream solves automatically credit upstream prerequisite propositions across reasoning chains; structural misses surface suspected weak prerequisites.
+  - **Misconceptions & Confidence Calibration:** Persists active/repaired/regressed misconceptions (`cognitive/misconceptions.jsonl`), tracks Brier score, ECE, overconfidence bias, and surfaces calibration alerts during teaching and practice.
 - **Persistent Knowledge Graph (`/knowledge-graph`, `/import-notes`):**
   - Stores propositions, aliases, provenance, and joint-entailment reasoning chains in durable JSONL ledgers (`nodes.jsonl`, `chains.jsonl`, `sessions.jsonl`, `coverage.jsonl`) under `${PLUGIN_DATA}` (or `LH_DATA_DIR`), tracking uncovered teaching steps automatically.
   - Imports local Markdown, text, LaTeX, and PDF files (`notes_prepare_import`, `notes_get_chunk`, `notes_read_pdf_pages`) via sequential digest-aware extraction (`graph-extractor` → `graph-auditor` → `graph_merge_findings`).

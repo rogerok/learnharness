@@ -54,6 +54,11 @@ test("built MCP server runs over stdio, exposes MCP Apps resources/meta, and run
 			"notes_get_chunk",
 			"notes_read_pdf_pages",
 			"notes_list_sources",
+			"cognitive_due",
+			"cognitive_node_state",
+			"cognitive_record_evidence",
+			"cognitive_record_misconception",
+			"cognitive_calibration",
 		]) {
 			assert.ok(toolMap.has(required), `Missing tool: ${required}`);
 		}

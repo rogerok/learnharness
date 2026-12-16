@@ -31,9 +31,14 @@ The goal is never "they can recite the fact." The goal is **understanding**: the
 Use the tools provided by the `learnharness` MCP server:
 
 1. **Start a session**: If no `sessionId` exists yet in this conversation, call `session_start` with `kind: "teaching"`, a concise `title`, and `goal`.
-2. **Check prior knowledge**: Call `graph_list_sessions` (with `mode: "prober"`) and `graph_list_propositions` (`mode: "names_only"`) to see what the learner has already covered in earlier sessions or imported notes. A strand already known to be solid needs no re-probing.
-3. **Inspection & research**: Read local files referenced by the learner using built-in file tools (`read_file`, `view_file`, `grep_search`, `find_by_name`) and read targeted PDF pages via `notes_read_pdf_pages`. Use web search sparingly to fact-check anything uncertain before teaching it. Use `/generative_ui` or `generate_image` when a rich visual diagram helps understanding.
-4. **Waiting for learner input & chat-vs-card rules**:
+2. **Check prior knowledge & cognitive state**: Call `graph_list_sessions` (with `mode: "prober"`), `graph_list_propositions` (`mode: "names_only"`), and `cognitive_due` / `cognitive_calibration` to see what the learner has mastered, what is fading, and which active misconceptions exist. A mastered, fresh strand needs no re-probing; an active misconception or weak prerequisite should be surfaced early.
+3. **Cognitive tracking during teaching**:
+   - Whenever a `probe`, `recall`, `quiz`, or `explain` tests existing knowledge-graph proposition(s), pass `graphNodeIds` so `submit_answer` automatically updates BKT mastery, FSRS-5 schedules, and FIRe upstream credits.
+   - After grading a free-recall `explain` or `recall` answer that covers existing graph proposition(s), record the outcome via `cognitive_record_evidence`.
+   - Always honor `[Confidence Calibration]` alerts returned by `submit_answer`: on a **high-confidence miss (`>= 70%`)**, diagnose the false mental model and persist it via `cognitive_record_misconception(action: "record", ...)`; on a **low-confidence lucky guess (`<= 50%`)**, verify reasoning before treating the step as mastered.
+   - Once a misconception is genuinely repaired and verified, close it with `cognitive_record_misconception(action: "resolve", misconceptionId)`.
+4. **Inspection & research**: Read local files referenced by the learner using built-in file tools (`read_file`, `view_file`, `grep_search`, `find_by_name`) and read targeted PDF pages via `notes_read_pdf_pages`. Use web search sparingly to fact-check anything uncertain before teaching it. Use `/generative_ui` or `generate_image` when a rich visual diagram helps understanding.
+5. **Waiting for learner input & chat-vs-card rules**:
    - **Never** ask questions as plain chat prose or via the built-in `ask_question` tool — always use `probe`, `recall`, `quiz`, `explain`, or `ask_user_question`.
    - Whenever you call `probe`, `recall`, `quiz`, `explain`, or `ask_user_question`, **END YOUR TURN IMMEDIATELY** after the tool call returns. Never answer your own question or pose another question in the same turn.
    - If the learner asks a clarifying/side question in chat while a card is open, answer concisely **without** closing the pending question. If the learner types their answer directly in chat, record it via `submit_answer` first, then continue.

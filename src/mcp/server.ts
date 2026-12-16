@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { createServerContext, type McpServerContext } from "./context.ts";
+import { registerCognitiveTools } from "./tools/cognitive.ts";
 import { registerGraphTools } from "./tools/graph.ts";
 import { registerNotesTools } from "./tools/notes.ts";
 import { registerPracticeTools } from "./tools/practice.ts";
@@ -30,6 +31,7 @@ export function createLearnHarnessMcpServer(ctx: McpServerContext = createServer
 	registerPracticeTools(server, ctx);
 	registerGraphTools(server, ctx);
 	registerNotesTools(server, ctx);
+	registerCognitiveTools(server, ctx);
 
 	return { server, ctx };
 }

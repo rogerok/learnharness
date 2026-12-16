@@ -29,6 +29,7 @@ import type { McpServerContext } from "../context.ts";
 import { healEnum, healJson } from "../heal.ts";
 import { registerUiTool } from "../ui/register.ts";
 import { UI_URIS } from "../ui/uris.ts";
+import { buildCognitiveSnapshotForCtx } from "./cognitive.ts";
 
 function buildSourceDirectory(ctx: McpServerContext): SourceDirectory {
 	const organization = ctx.sourceOrganizationStore.read();
@@ -399,6 +400,35 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 			}
 			const snapshot = graphSnapshot(deps, sourceNames);
 			const sourceDirectory = buildSourceDirectory(ctx);
+			const { snapshot: cogSnapshot } = buildCognitiveSnapshotForCtx(ctx);
+			const cognitiveByNode = Object.fromEntries(
+				Object.entries(cogSnapshot.nodes).map(([id, st]) => [
+					id,
+					{
+						status: st.status,
+						mastery: st.bkt.mastery,
+						retrievability: st.retrievability,
+						effectiveMastery: st.effectiveMastery,
+						isDue: st.isDue,
+						overdueDays: st.overdueDays,
+						dueAt: st.fsrs.dueAt,
+						stabilityDays: st.fsrs.stability,
+						reps: st.fsrs.reps,
+						lapses: st.fsrs.lapses,
+						implicitReviews: st.fsrs.implicitReviews,
+						lastImplicitCreditFrom: st.fsrs.lastImplicitCreditFrom,
+						prerequisiteReady: st.prerequisiteReady,
+						weakPrerequisites: st.weakPrerequisites,
+						activeMisconceptions: st.activeMisconceptions.map((m) => ({
+							id: m.id,
+							wrongBelief: m.wrongBelief,
+							correction: m.correction,
+							severity: m.severity,
+							status: m.status,
+						})),
+					},
+				]),
+			);
 			const q = query?.trim().toLowerCase() ?? "";
 			const filteredProps = snapshot.propositions.filter((n) => {
 				if (sourceId && !snapshot.nodeSessions[n.id]?.includes(sourceId)) return false;
@@ -410,12 +440,20 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 			});
 			const reasoningChains = chainsForSelection(filteredProps, snapshot.chains);
 
+			const cogSum = cogSnapshot.summary;
 			const summary =
 				filteredProps.length === 0
 					? "Knowledge graph has no matching propositions."
 					: [
 							`Knowledge graph: ${filteredProps.length} proposition(s), ${snapshot.chains.length} reasoning chain(s), ${Object.keys(snapshot.sessions).length + Object.keys(snapshot.fileSources).length} source(s).`,
-							...filteredProps.slice(0, 30).map((n) => `- [${n.id}] ${n.name}: ${n.statement}`),
+							`Cognitive summary: ${cogSum.masteredCount} mastered, ${cogSum.dueCount} due, ${cogSum.fragileCount} fragile/misconception, ${cogSum.unassessedCount} unassessed; active misconceptions: ${cogSum.activeMisconceptionsCount}.`,
+							...filteredProps.slice(0, 30).map((n) => {
+								const c = cogSnapshot.nodes[n.id];
+								const tag = c
+									? ` [BKT ${Math.round(c.bkt.mastery * 100)}%${c.retrievability !== null ? `, R ${Math.round(c.retrievability * 100)}%` : ""}, ${c.status}]`
+									: "";
+								return `- [${n.id}] ${n.name}${tag}: ${n.statement}`;
+							}),
 							...(filteredProps.length > 30 ? [`... and ${filteredProps.length - 30} more.`] : []),
 						].join("\n");
 
@@ -425,6 +463,8 @@ export function registerGraphTools(server: McpServer, ctx: McpServerContext): vo
 					snapshot,
 					reasoningChains,
 					sourceDirectory,
+					cognitive: cognitiveByNode,
+					cognitiveSummary: cogSum,
 					...(q ? { query } : {}),
 					...(sourceId ? { sourceId } : {}),
 				},

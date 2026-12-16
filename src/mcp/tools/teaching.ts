@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { classifyConfidenceSignal, deriveRatingFromQuiz } from "../../core/cognitive/index.ts";
+import type { NodeUpdateDelta } from "../../core/contracts/cognitive.ts";
 import { derivePlanStatusesFromNodeIds, derivedNodeStatus } from "../../core/contracts/plan.ts";
 import { PROBE_DONE_ACK_TEXT } from "../../core/contracts/probe.ts";
 import { parseMermaidPlan } from "../../core/mermaid-plan.ts";
@@ -24,6 +26,7 @@ import type { McpServerContext } from "../context.ts";
 import { healBoolean, healCorrectAnswer, healEnum, healJson, healNumber } from "../heal.ts";
 import { registerUiTool } from "../ui/register.ts";
 import { UI_URIS } from "../ui/uris.ts";
+import { formatDeltasForModel, recordEvidenceEvents, resolveGraphNodeRefs } from "./cognitive.ts";
 
 const PLAN_NODE_IDS_REMINDER =
 	"These are the plan's node ids — the only valid nodeId values for every quiz and explain call from here on. Reference them exactly.";
@@ -174,6 +177,11 @@ function dismissPendingIfPresent(session: SessionRecord): {
 }
 
 export function registerTeachingTools(server: McpServer, ctx: McpServerContext): void {
+	const graphNodeIdsField = z
+		.preprocess(healJson(), z.array(z.string().min(1)))
+		.optional()
+		.describe("Optional knowledge-graph proposition IDs (`n_...`) or names linked to this question for automatic BKT/FSRS tracking.");
+
 	const selectToolInput = z.object({
 		sessionId: z.string().min(1).describe("The sessionId returned by session_start."),
 		question: z.string().min(1).describe("The single multiple-choice question to ask."),
@@ -191,6 +199,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 			.preprocess(healCorrectAnswer, z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]))
 			.describe("REQUIRED. Exact option value (or array for multiSelect) of the correct option(s)."),
 		details: z.string().optional().describe("Optional extra context shown below the question."),
+		graphNodeIds: graphNodeIdsField,
 	});
 
 	const teachSelectToolInput = z.object({
@@ -208,6 +217,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 			z.union([z.string().min(1), z.array(z.string().min(1)).min(1)]),
 		),
 		details: z.string().optional(),
+		graphNodeIds: graphNodeIdsField,
 	});
 
 	const recallToolInput = z.object({
@@ -215,6 +225,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 		question: z.string().min(1).describe("The single free-response question to ask."),
 		correctAnswer: z.string().min(1).describe("REQUIRED. Committed full correct answer with reasoning, hidden until answered."),
 		details: z.string().optional(),
+		graphNodeIds: graphNodeIdsField,
 	});
 
 	const teachExplainToolInput = z.object({
@@ -226,6 +237,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 		question: z.string().min(1).describe("The single free-response question to ask."),
 		correctAnswer: z.string().min(1).describe("REQUIRED. Committed full correct answer with reasoning, hidden until answered."),
 		details: z.string().optional(),
+		graphNodeIds: graphNodeIdsField,
 	});
 
 	const askUserQuestionInput = z.object({
@@ -253,6 +265,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 		correctAnswer?: string | string[];
 		explanation?: string;
 		nodeId?: string;
+		graphNodeIds?: string[];
 		questionType?: "predict" | "check";
 	}) {
 		const rawSession = ctx.sessionStore.getSession(params.sessionId);
@@ -284,6 +297,23 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 					],
 				};
 			}
+		}
+
+		let normalizedGraphNodeIds: string[] | undefined;
+		if (params.graphNodeIds && params.graphNodeIds.length > 0) {
+			const { resolvedIds, unknown } = resolveGraphNodeRefs(ctx, params.graphNodeIds);
+			if (unknown.length > 0) {
+				return {
+					isError: true,
+					content: [
+						{
+							type: "text" as const,
+							text: `Unknown graphNodeIds ${JSON.stringify(unknown)} — omit graphNodeIds if not yet in the knowledge graph.`,
+						},
+					],
+				};
+			}
+			normalizedGraphNodeIds = resolvedIds;
 		}
 
 		const id = makeQuestionId();
@@ -387,6 +417,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				tool: params.tool,
 				phase: effectivePhase,
 				...(params.nodeId ? { nodeId: params.nodeId } : {}),
+				...(normalizedGraphNodeIds ? { graphNodeIds: normalizedGraphNodeIds } : {}),
 				data: qData,
 			},
 		});
@@ -442,6 +473,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				multiSelect: args.multiSelect,
 				correctAnswer: args.correctAnswer,
 				explanation: args.explanation,
+				graphNodeIds: args.graphNodeIds,
 			}),
 	);
 
@@ -464,6 +496,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				question: args.question,
 				details: args.details,
 				correctAnswer: args.correctAnswer,
+				graphNodeIds: args.graphNodeIds,
 			}),
 	);
 
@@ -658,6 +691,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				correctAnswer: args.correctAnswer,
 				explanation: args.explanation,
 				nodeId: args.nodeId,
+				graphNodeIds: args.graphNodeIds,
 				questionType: args.type,
 			}),
 	);
@@ -682,6 +716,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				details: args.details,
 				correctAnswer: args.correctAnswer,
 				nodeId: args.nodeId,
+				graphNodeIds: args.graphNodeIds,
 				questionType: args.type,
 			}),
 	);
@@ -774,6 +809,7 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				tool: pending.tool,
 				phase: pending.phase,
 				...(pending.nodeId ? { nodeId: pending.nodeId } : {}),
+				...(pending.graphNodeIds ? { graphNodeIds: pending.graphNodeIds } : {}),
 				questionData: pending.data,
 				answer: answerData,
 			};
@@ -784,10 +820,52 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				answeredQuestions: [...session.answeredQuestions, answeredRecord],
 			});
 
+			const calibrationSignal =
+				!answerData.dismissed && answerData.kind === "quiz"
+					? classifyConfidenceSignal({
+							correct: answerData.correct,
+							dontKnow: answerData.dontKnow,
+							confidence: answerData.confidence,
+						})
+					: undefined;
+
+			let cognitiveDeltas: NodeUpdateDelta[] = [];
+			if (
+				!answerData.dismissed &&
+				answerData.kind === "quiz" &&
+				pending.graphNodeIds &&
+				pending.graphNodeIds.length > 0
+			) {
+				const derived = deriveRatingFromQuiz({
+					correct: Boolean(answerData.correct),
+					dontKnow: answerData.dontKnow,
+					confidence: answerData.confidence,
+				});
+				const res = recordEvidenceEvents(
+					ctx,
+					pending.graphNodeIds.map((gid) => ({
+						nodeId: gid,
+						source: pending.tool === "probe" ? ("probe" as const) : ("quiz" as const),
+						outcome: derived.outcome,
+						rating: derived.rating,
+						at: answerData.answeredAt,
+						confidence: answerData.confidence,
+						mode: pending.data.questionType ?? (pending.tool === "probe" ? "probe" : "check"),
+						sessionId: session.id,
+						itemId: pending.id,
+						surfaceSummary: pending.data.question,
+					})),
+					answerData.answeredAt,
+				);
+				cognitiveDeltas = res.deltas;
+			}
+
 			const cov = computeSessionCoverage(savedSession, ctx.graphStore);
 			const modelSummary = compactAnswerForModel(answerData);
 			const revealedPayload = {
 				...buildAnsweredQuestionPayload(session.id, answeredRecord),
+				...(calibrationSignal ? { calibrationSignal } : {}),
+				...(cognitiveDeltas.length > 0 ? { cognitiveDeltas } : {}),
 				coverage: {
 					coveredSteps: cov.coveredSteps,
 					uncoveredSteps: cov.uncoveredSteps,
@@ -796,10 +874,13 @@ export function registerTeachingTools(server: McpServer, ctx: McpServerContext):
 				},
 			};
 
+			const cogText = formatDeltasForModel(cognitiveDeltas);
 			const lines = [
 				`Answer recorded for ${pending.tool} (${pending.id}): ${JSON.stringify(modelSummary)}`,
 				...(answerData.explanation ? [`Committed explanation: ${answerData.explanation}`] : []),
 				...(answerData.committed ? [`Committed answer: ${answerData.committed}`] : []),
+				...(calibrationSignal?.message ? [`[Confidence Calibration] ${calibrationSignal.message}`] : []),
+				...(cogText ? [cogText] : []),
 				...(cov.shouldExtractMilestone
 					? [
 							`[Knowledge Graph Milestone] ${cov.uncoveredSteps} uncovered teaching step(s) (~${cov.uncoveredTokens} tokens) are ready to extract via graph-extractor -> graph-auditor -> graph_merge_findings.`,

@@ -2,13 +2,16 @@ import { randomBytes } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { resolveTargetId } from "../../core/chains.ts";
+import { deriveRatingFromPractice } from "../../core/cognitive/index.ts";
+import type { MisconceptionRecord, NodeUpdateDelta } from "../../core/contracts/cognitive.ts";
 import { getGraph } from "../../core/graph.ts";
 import type { GraphStore } from "../../core/ports.ts";
 import type { ConcludedProblemRecord } from "../../store/sessions.ts";
 import type { McpServerContext } from "../context.ts";
-import { healBoolean, healEnum, healNullableEnum } from "../heal.ts";
+import { healBoolean, healEnum, healJson, healNullableEnum, healNumber } from "../heal.ts";
 import { registerUiTool } from "../ui/register.ts";
 import { UI_URIS } from "../ui/uris.ts";
+import { formatDeltasForModel, recordEvidenceEvents, recordMisconceptionEntry } from "./cognitive.ts";
 
 function parseTargetArg(raw: unknown) {
 	if (typeof raw === "string") {
@@ -161,14 +164,18 @@ export function registerPracticeTools(server: McpServer, ctx: McpServerContext):
 		"submit_attempt",
 		{
 			title: "Submit Practice Attempt or Thinking",
-			description: "Record the learner's thinking trace or claimed answer for the active practice problem.",
+			description: "Record the learner's thinking trace, claimed answer, and optional confidence (0-100) for the active practice problem.",
 			inputSchema: z.object({
 				sessionId: z.string().min(1),
 				thinking: z.string().min(1).describe("Learner's working trace, stuck note, or explanation."),
 				claimedAnswer: z.string().optional().describe("Optional explicit final answer claim."),
+				confidence: z
+					.preprocess(healNumber, z.number().min(0).max(100))
+					.optional()
+					.describe("Optional learner stated confidence (0-100) in the claimed answer."),
 			}),
 		},
-		async ({ sessionId, thinking, claimedAnswer }) => {
+		async ({ sessionId, thinking, claimedAnswer, confidence }) => {
 			const session = ctx.sessionStore.getSession(sessionId);
 			if (!session) {
 				return { isError: true, content: [{ type: "text", text: `Session not found: ${sessionId}` }] };
@@ -181,6 +188,7 @@ export function registerPracticeTools(server: McpServer, ctx: McpServerContext):
 				at: new Date().toISOString(),
 				thinking: thinking.trim(),
 				...(claimedAnswer?.trim() ? { claimedAnswer: claimedAnswer.trim() } : {}),
+				...(confidence !== undefined ? { confidence: Math.max(0, Math.min(100, Math.round(confidence))) } : {}),
 			};
 			const attempts = [...active.attempts, entry];
 			ctx.sessionStore.saveSession({
@@ -242,10 +250,27 @@ export function registerPracticeTools(server: McpServer, ctx: McpServerContext):
 				retest: z
 					.preprocess(healBoolean, z.boolean())
 					.describe("True marks this item for a fresh-surface retest before the session ends."),
+				confidence: z
+					.preprocess(healNumber, z.number().min(0).max(100))
+					.optional()
+					.describe("Optional learner stated confidence (0-100); falls back to latest attempt confidence if present."),
+				misconception: z
+					.preprocess(
+						healJson(),
+						z.object({
+							wrongBelief: z.string().min(1),
+							correction: z.string().min(1),
+							severity: z
+								.preprocess(healEnum(["low", "medium", "high"]), z.enum(["low", "medium", "high"]))
+								.optional(),
+						}),
+					)
+					.optional()
+					.describe("Optional learner misconception discovered during this problem, persisted into the cognitive ledger."),
 			}),
 			_meta: { ui: { resourceUri: UI_URIS.problemCard } },
 		},
-		async ({ sessionId, outcome, verdict, rung, missClass, retest }) => {
+		async ({ sessionId, outcome, verdict, rung, missClass, retest, confidence, misconception }) => {
 			const session = ctx.sessionStore.getSession(sessionId);
 			if (!session) {
 				return { isError: true, content: [{ type: "text", text: `Session not found: ${sessionId}` }] };
@@ -257,6 +282,11 @@ export function registerPracticeTools(server: McpServer, ctx: McpServerContext):
 					content: [{ type: "text", text: "No active problem to conclude — pose one first." }],
 				};
 			}
+
+			const latestAttemptConfidence = [...active.attempts]
+				.reverse()
+				.find((a) => a.confidence !== undefined)?.confidence;
+			const effectiveConfidence = confidence ?? latestAttemptConfidence;
 
 			const concludedAt = new Date().toISOString();
 			const record: ConcludedProblemRecord = {
@@ -270,6 +300,7 @@ export function registerPracticeTools(server: McpServer, ctx: McpServerContext):
 				rung,
 				missClass,
 				retest,
+				...(effectiveConfidence !== undefined ? { confidence: Math.max(0, Math.min(100, Math.round(effectiveConfidence))) } : {}),
 				attempts: active.attempts,
 				concludedAt,
 			};
@@ -280,15 +311,78 @@ export function registerPracticeTools(server: McpServer, ctx: McpServerContext):
 				concludedProblems: [...session.concludedProblems, record],
 			});
 
+			// Automatic cognitive engine update (BKT + FSRS-5 + FIRe + calibration + optional misconception).
+			let cognitiveDeltas: NodeUpdateDelta[] = [];
+			let recordedMisconception: MisconceptionRecord | null = null;
+			const derived = deriveRatingFromPractice({
+				outcome,
+				rung,
+				missClass,
+				confidence: effectiveConfidence,
+				attempts: active.attempts.length,
+			});
+
+			let firstEvidenceId: string | undefined;
+			if (derived && active.target && active.target.length > 0) {
+				const res = recordEvidenceEvents(
+					ctx,
+					active.target.map((nodeId) => ({
+						nodeId,
+						source: "practice" as const,
+						outcome: derived.outcome,
+						rating: derived.rating,
+						at: concludedAt,
+						confidence: effectiveConfidence,
+						rung,
+						missClass,
+						mode: active.mode,
+						sessionId,
+						itemId: active.id,
+						attempts: active.attempts.length,
+						surfaceSummary: active.statement,
+					})),
+					concludedAt,
+				);
+				cognitiveDeltas = res.deltas;
+				firstEvidenceId = res.events[0]?.id;
+			}
+
+			if (misconception) {
+				const mcRes = recordMisconceptionEntry(ctx, {
+					action: "record",
+					nodeIds: active.target,
+					topic: active.target?.length ? undefined : session.title,
+					wrongBelief: misconception.wrongBelief,
+					correction: misconception.correction,
+					severity: misconception.severity,
+					confidence: effectiveConfidence,
+					sessionId,
+					evidenceId: firstEvidenceId,
+					at: concludedAt,
+				});
+				recordedMisconception = mcRes.record;
+			}
+
 			const targetNames = resolveTargetNames(ctx.graphStore, active.target);
+			const cogText = formatDeltasForModel(cognitiveDeltas);
+			const mcText = recordedMisconception
+				? `Recorded misconception [${recordedMisconception.id}] (${recordedMisconception.severity}): "${recordedMisconception.wrongBelief}" -> "${recordedMisconception.correction}"`
+				: !misconception && (missClass === "structural" || missClass === "discrimination")
+					? "Tip: if a specific false mental model caused this miss, record it via cognitive_record_misconception."
+					: "";
+
+			const textSections = [
+				`Problem concluded (${outcome}). Verdict: ${verdict}`,
+				`Committed model solution:\n${active.modelSolution}`,
+				...(cogText ? [cogText] : []),
+				...(mcText ? [mcText] : []),
+			];
 
 			return {
 				content: [
 					{
 						type: "text",
-						text:
-							`Problem concluded (${outcome}). Verdict: ${verdict}\n\n` +
-							`Committed model solution:\n${active.modelSolution}`,
+						text: textSections.join("\n\n"),
 					},
 				],
 				structuredContent: {
@@ -304,8 +398,11 @@ export function registerPracticeTools(server: McpServer, ctx: McpServerContext):
 					rung,
 					missClass,
 					retest,
+					...(effectiveConfidence !== undefined ? { confidence: Math.max(0, Math.min(100, Math.round(effectiveConfidence))) } : {}),
 					modelSolution: active.modelSolution,
 					attempts: active.attempts,
+					...(cognitiveDeltas.length > 0 ? { cognitiveDeltas } : {}),
+					...(recordedMisconception ? { misconception: recordedMisconception } : {}),
 				},
 			};
 		},

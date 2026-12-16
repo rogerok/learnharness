@@ -1,3 +1,4 @@
+import { CONFIDENCE_STOPS, DEFAULT_CONFIDENCE_INDEX } from "../../core/question-core.ts";
 import { detectUiLang, formatPracticeAttemptMessage, stringsFor } from "./i18n.ts";
 import { renderMarkdownAndMath } from "./markdown.ts";
 import { BASE_CSS, createConnectedApp, escapeHtml, notifySizeChanged } from "./shared.ts";
@@ -6,11 +7,24 @@ interface AttemptEntry {
 	at: string;
 	thinking: string;
 	claimedAnswer?: string;
+	confidence?: number;
 }
 
 interface TargetName {
 	id: string;
 	name: string;
+}
+
+interface CognitiveDeltaItem {
+	nodeId: string;
+	name: string;
+	rating: number;
+	masteryBefore: number;
+	masteryAfter: number;
+	stabilityAfter: number;
+	intervalDays: number;
+	fireCredits?: Array<{ nodeId: string; credit: number }>;
+	suspectedWeakPrerequisites?: Array<{ nodeId: string; name: string }>;
 }
 
 interface ProblemPayload {
@@ -27,7 +41,9 @@ interface ProblemPayload {
 	rung?: string | null;
 	missClass?: string | null;
 	retest?: boolean;
+	confidence?: number;
 	modelSolution?: string;
+	cognitiveDeltas?: CognitiveDeltaItem[];
 }
 
 const EXTRA_CSS = `
@@ -49,6 +65,24 @@ const EXTRA_CSS = `
   flex-wrap: wrap;
   gap: 5px;
 }
+.lh-conf-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--lh-fg-muted);
+}
+.lh-conf-row input[type="range"] { flex: 1; }
+.lh-cog-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--lh-border);
+  background: var(--lh-bg-2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
 `;
 
 const style = document.createElement("style");
@@ -61,6 +95,7 @@ let streamingStatement: string | null = null;
 let toolErrorMsg = "";
 let thinking = "";
 let claimedAnswer = "";
+let confidenceIdx = DEFAULT_CONFIDENCE_INDEX;
 let busy = false;
 let errorMsg = "";
 let appReady = false;
@@ -96,6 +131,7 @@ function handleToolResult(result: unknown): void {
 	if (!same) {
 		thinking = "";
 		claimedAnswer = "";
+		confidenceIdx = DEFAULT_CONFIDENCE_INDEX;
 		errorMsg = "";
 	}
 	render();
@@ -200,7 +236,7 @@ function render(): void {
         ${s.attempts!
 					.map(
 						(a, idx) => `<div class="lh-attempt">
-            <div class="lh-muted">#${idx + 1}${a.claimedAnswer ? ` · ${escapeHtml(t.claimedPrefix)}: ${escapeHtml(a.claimedAnswer)}` : ""}</div>
+            <div class="lh-muted">#${idx + 1}${a.claimedAnswer ? ` · ${escapeHtml(t.claimedPrefix)}: ${escapeHtml(a.claimedAnswer)}` : ""}${a.confidence !== undefined ? ` · ${escapeHtml(t.confidenceLabel)}: ${a.confidence}%` : ""}</div>
             ${renderMarkdownAndMath(a.thinking)}
           </div>`,
 					)
@@ -215,6 +251,24 @@ function render(): void {
           <div class="lh-targets">
             ${s.targetNames.map((tn) => `<span class="lh-badge" title="${escapeHtml(tn.id)}">${escapeHtml(tn.name)}</span>`).join("")}
           </div>
+        </div>`
+			: "";
+
+	const cogHtml =
+		s.status === "concluded" && s.cognitiveDeltas && s.cognitiveDeltas.length > 0
+			? `<div class="lh-cog-box">
+          <span class="lh-label" style="margin-bottom:0">${escapeHtml(t.cognitiveUpdateLabel)}</span>
+          ${s.cognitiveDeltas
+						.map((d) => {
+							const bktBefore = Math.round(d.masteryBefore * 100);
+							const bktAfter = Math.round(d.masteryAfter * 100);
+							const fireNote =
+								d.fireCredits && d.fireCredits.length > 0
+									? ` · +FIRe (${d.fireCredits.length})`
+									: "";
+							return `<div><strong>${escapeHtml(d.name)}</strong>: BKT ${bktBefore}% → ${bktAfter}% · ${escapeHtml(t.dueInDays(d.intervalDays))}${escapeHtml(fireNote)}</div>`;
+						})
+						.join("")}
         </div>`
 			: "";
 
@@ -233,6 +287,7 @@ function render(): void {
         </div>
         ${renderMarkdownAndMath(s.statement)}
         ${targetsHtml}
+        ${cogHtml}
         ${attemptsHtml}
         <div class="lh-solution">
           <span class="lh-label">${escapeHtml(t.verdictLabel)}</span>
@@ -275,6 +330,10 @@ function render(): void {
         <label class="lh-label" for="lh-prob-claim">${escapeHtml(t.finalAnswerLabel)}</label>
         <input id="lh-prob-claim" class="lh-input" value="${escapeHtml(claimedAnswer)}" placeholder="${escapeHtml(t.finalAnswerPlaceholder)}">
       </div>
+      <div class="lh-conf-row">
+        <span>${escapeHtml(t.confidenceLabel)}: <strong id="lh-prob-conf-val">${CONFIDENCE_STOPS[confidenceIdx] ?? 50}%</strong> (<span id="lh-prob-conf-hint">${escapeHtml(t.confidenceHint(CONFIDENCE_STOPS[confidenceIdx] ?? 50))}</span>)</span>
+        <input id="lh-prob-conf" type="range" min="0" max="${CONFIDENCE_STOPS.length - 1}" step="1" value="${confidenceIdx}">
+      </div>
       ${errorMsg ? `<div class="lh-badge err">${escapeHtml(errorMsg)}</div>` : ""}
       <div class="lh-between">
         <button id="lh-surrender" class="lh-btn danger" ${busy ? "disabled" : ""}>${escapeHtml(t.giveUp)}</button>
@@ -294,6 +353,17 @@ function render(): void {
 	cl.oninput = () => {
 		claimedAnswer = cl.value;
 	};
+	const confInput = document.getElementById("lh-prob-conf") as HTMLInputElement | null;
+	if (confInput) {
+		confInput.oninput = () => {
+			confidenceIdx = Number(confInput.value);
+			const pct = CONFIDENCE_STOPS[confidenceIdx] ?? 50;
+			const valEl = document.getElementById("lh-prob-conf-val");
+			const hintEl = document.getElementById("lh-prob-conf-hint");
+			if (valEl) valEl.textContent = `${pct}%`;
+			if (hintEl) hintEl.textContent = t.confidenceHint(pct);
+		};
+	}
 	document.getElementById("lh-hint")!.onclick = () => void sendAttempt(false);
 	document.getElementById("lh-claim")!.onclick = () => void sendAttempt(true);
 	document.getElementById("lh-surrender")!.onclick = () => void surrender();
@@ -310,6 +380,7 @@ async function sendAttempt(isClaim: boolean): Promise<void> {
 		render();
 		return;
 	}
+	const confPct = isClaim ? (CONFIDENCE_STOPS[confidenceIdx] ?? 50) : undefined;
 	busy = true;
 	errorMsg = "";
 	render();
@@ -320,6 +391,7 @@ async function sendAttempt(isClaim: boolean): Promise<void> {
 				sessionId: state.sessionId,
 				thinking: work,
 				...(isClaim && claimedAnswer.trim() ? { claimedAnswer: claimedAnswer.trim() } : {}),
+				...(confPct !== undefined ? { confidence: confPct } : {}),
 			},
 		});
 		const sc = (res as { structuredContent?: unknown })?.structuredContent as ProblemPayload | undefined;
@@ -329,9 +401,11 @@ async function sendAttempt(isClaim: boolean): Promise<void> {
 			isClaim,
 			thinking: work,
 			claimedAnswer: claimedAnswer.trim() || undefined,
+			confidence: confPct,
 		});
 		thinking = "";
 		claimedAnswer = "";
+		confidenceIdx = DEFAULT_CONFIDENCE_INDEX;
 		await app.sendMessage({ role: "user", content: [{ type: "text", text: msg }] });
 	} catch (err) {
 		errorMsg = err instanceof Error ? err.message : String(err);

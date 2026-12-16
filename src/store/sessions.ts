@@ -17,6 +17,8 @@ export interface PendingQuestionState {
 	tool: QuestionToolName;
 	phase: "probe" | "teach";
 	nodeId?: string;
+	/** Optional linked knowledge-graph proposition IDs for automatic BKT/FSRS updates. */
+	graphNodeIds?: string[];
 	data: QuestionData;
 }
 
@@ -25,6 +27,7 @@ export interface AnsweredQuestionRecord {
 	tool: QuestionToolName;
 	phase?: "probe" | "teach";
 	nodeId?: string;
+	graphNodeIds?: string[];
 	questionData?: QuestionData;
 	answer: QuestionAnswerData;
 }
@@ -41,6 +44,7 @@ export interface ActiveProblemState {
 		at: string;
 		thinking: string;
 		claimedAnswer?: string;
+		confidence?: number;
 	}>;
 }
 
@@ -55,6 +59,7 @@ export interface ConcludedProblemRecord {
 	rung: "R0" | "R1" | "R2" | "R3" | "R4" | "R5" | null;
 	missClass: "cue" | "discrimination" | "execution" | "careless" | "structural" | null;
 	retest: boolean;
+	confidence?: number;
 	attempts?: ActiveProblemState["attempts"];
 	concludedAt: string;
 }

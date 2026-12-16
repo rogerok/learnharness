@@ -1,8 +1,10 @@
 import type {
 	CoverageEntry,
+	EvidenceEvent,
 	ExtractionRunUsage,
 	GraphChain,
 	GraphNode,
+	MisconceptionEvent,
 	NotesSource,
 	Position,
 	SessionCheckpoint,
@@ -47,4 +49,11 @@ export interface GraphStore {
 export interface SourceOrganizationStore {
 	read(): SourceOrganization;
 	write(state: SourceOrganization): void;
+}
+
+export interface CognitiveStore {
+	appendEvidence(event: EvidenceEvent): void;
+	readEvidence(): EvidenceEvent[];
+	appendMisconceptionEvent(event: MisconceptionEvent): void;
+	readMisconceptionEvents(): MisconceptionEvent[];
 }

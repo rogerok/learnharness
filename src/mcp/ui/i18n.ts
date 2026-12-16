@@ -125,6 +125,21 @@ export interface UiStrings {
 	emptySources: string;
 	selectedCount: (n: number) => string;
 	clearSelection: string;
+
+	// Cognitive engine overlays
+	practiceDue: (n: number) => string;
+	cognitiveStatsLine: (mastered: number, due: number, fragile: number, misconceptions: number) => string;
+	masteryLabel: string;
+	retentionLabel: string;
+	dueLabel: string;
+	dueNow: string;
+	dueInDays: (days: number) => string;
+	unscheduled: string;
+	fireCreditLabel: (n: number) => string;
+	misconceptionsLabel: string;
+	weakPrereqsLabel: string;
+	cogStatusLabel: (status: string) => string;
+	cognitiveUpdateLabel: string;
 }
 
 const RU: UiStrings = {
@@ -267,6 +282,28 @@ const RU: UiStrings = {
 	emptySources: "Источников пока нет.",
 	selectedCount: (n) => `Выбрано: ${n}`,
 	clearSelection: "Сбросить",
+
+	practiceDue: (n) => `Повторить к сроку (${n})`,
+	cognitiveStatsLine: (m, d, f, mc) =>
+		`Освоено: ${m} · К повторению: ${d} · Хрупкие: ${f}${mc > 0 ? ` · Заблуждений: ${mc}` : ""}`,
+	masteryLabel: "Освоение (BKT)",
+	retentionLabel: "Удержание (FSRS)",
+	dueLabel: "Повтор",
+	dueNow: "Пора сейчас",
+	dueInDays: (days) => (days < 1 ? `через ${Math.max(1, Math.round(days * 24))} ч` : `через ${days.toFixed(1)} дн`),
+	unscheduled: "не проверялось",
+	fireCreditLabel: (n) => `FIRe авто-повторов: ${n}`,
+	misconceptionsLabel: "Активные заблуждения",
+	weakPrereqsLabel: "Слабые пререквизиты",
+	cogStatusLabel: (s) =>
+		({
+			mastered: "Освоено",
+			due: "Пора повторить",
+			fragile: "Закрепление",
+			misconception: "Заблуждение",
+			unassessed: "Не проверялось",
+		})[s] ?? s,
+	cognitiveUpdateLabel: "Обновление памяти (BKT / FSRS / FIRe)",
 };
 
 const EN: UiStrings = {
@@ -402,6 +439,28 @@ const EN: UiStrings = {
 	emptySources: "No sources yet.",
 	selectedCount: (n) => `Selected: ${n}`,
 	clearSelection: "Clear",
+
+	practiceDue: (n) => `Practice due (${n})`,
+	cognitiveStatsLine: (m, d, f, mc) =>
+		`Mastered: ${m} · Due: ${d} · Fragile: ${f}${mc > 0 ? ` · Misconceptions: ${mc}` : ""}`,
+	masteryLabel: "Mastery (BKT)",
+	retentionLabel: "Retention (FSRS)",
+	dueLabel: "Next review",
+	dueNow: "Due now",
+	dueInDays: (days) => (days < 1 ? `in ${Math.max(1, Math.round(days * 24))}h` : `in ${days.toFixed(1)}d`),
+	unscheduled: "unscheduled",
+	fireCreditLabel: (n) => `FIRe implicit reviews: ${n}`,
+	misconceptionsLabel: "Active misconceptions",
+	weakPrereqsLabel: "Weak prerequisites",
+	cogStatusLabel: (s) =>
+		({
+			mastered: "Mastered",
+			due: "Due",
+			fragile: "Fragile",
+			misconception: "Misconception",
+			unassessed: "Unassessed",
+		})[s] ?? s,
+	cognitiveUpdateLabel: "Memory update (BKT / FSRS / FIRe)",
 };
 
 export function stringsFor(lang: UiLang): UiStrings {
@@ -470,18 +529,23 @@ export function formatPracticeAttemptMessage(input: {
 	isClaim: boolean;
 	thinking: string;
 	claimedAnswer?: string;
+	confidence?: number;
 }): string {
 	const isRu = input.lang === "ru";
+	const confSuffix =
+		input.isClaim && input.confidence !== undefined
+			? ` (${isRu ? "уверенность" : "confidence"}: ${input.confidence}%)`
+			: "";
 	if (input.isClaim) {
 		const claim = input.claimedAnswer?.trim();
 		if (claim && claim !== input.thinking.trim()) {
 			return isRu
-				? `Итоговый ответ: ${claim}\nХод решения:\n${input.thinking.trim()}`
-				: `Final answer: ${claim}\nWorking steps:\n${input.thinking.trim()}`;
+				? `Итоговый ответ: ${claim}${confSuffix}\nХод решения:\n${input.thinking.trim()}`
+				: `Final answer: ${claim}${confSuffix}\nWorking steps:\n${input.thinking.trim()}`;
 		}
 		return isRu
-			? `Итоговый ответ:\n${input.thinking.trim()}`
-			: `Final answer:\n${input.thinking.trim()}`;
+			? `Итоговый ответ${confSuffix}:\n${input.thinking.trim()}`
+			: `Final answer${confSuffix}:\n${input.thinking.trim()}`;
 	}
 	return isRu
 		? `Ход мыслей (нужна подсказка):\n${input.thinking.trim()}`

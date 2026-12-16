@@ -25,7 +25,7 @@ Read the full doctrine references in this skill before teaching:
 
 1. **Initialize or resume**:
    - Call `session_start(kind: "teaching", title, goal)` (or `session_list(kind: "teaching")` to resume an existing session).
-   - Call `graph_list_sessions(mode: "prober")` and `graph_list_propositions(mode: "names_only")` to check prior knowledge.
+   - Call `graph_list_sessions(mode: "prober")`, `graph_list_propositions(mode: "names_only")`, and `cognitive_due` / `cognitive_calibration` to check prior mastery, overdue prerequisites, and active misconceptions.
    - If the learner points at a local PDF textbook/slides, use `notes_read_pdf_pages(filePath, startPage, endPage)` to inspect the relevant pages directly.
 2. **Phase 1 — Probe (`probing`)**:
    - Use `ask_user_question` to clarify ambiguous goals or preferences; use `probe` (multiple choice) and `recall` (free response) to bracket floor and ceiling across prerequisite strands.
@@ -33,8 +33,9 @@ Read the full doctrine references in this skill before teaching:
 3. **Phase 2 — Plan (`planning`)**:
    - Call `plan_init(sessionId, mermaid)` with a minimal dependency DAG (`graph TD`, lowercase ASCII slug IDs) rooted in unconditional truths.
    - Summarize the approach in a few sentences (do NOT draw a second Mermaid block — the live plan opens in the side panel), and wait for the learner to confirm before teaching.
-4. **Phase 3 — Teach (`teaching`)**:
-   - Teach one reasoning step at a time using `predict → teach → check` via `quiz` and `explain` (both require `type: "predict" | "check"` and an exact `nodeId` from `plan_init`).
+4. **Phase 3 — Teach (`teaching`) & Cognitive Tracking**:
+   - Teach one reasoning step at a time using `predict → teach → check` via `quiz` and `explain` (both require `type: "predict" | "check"` and an exact `nodeId` from `plan_init`; pass optional `graphNodeIds` when checking existing graph propositions).
+   - Honor `[Confidence Calibration]` alerts: on a high-confidence miss (`>= 70%`), diagnose the false mental model and log it via `cognitive_record_misconception`; on a low-confidence hit (`<= 50%`), verify reasoning before moving on. For graded free-recall `explain` checks linked to graph nodes, call `cognitive_record_evidence`.
    - Repair any missed check before building further; rewrite the plan with `plan_init` whenever needed.
 5. **Automatic Knowledge Graph Extraction (`coverage.jsonl`)**:
    - Whenever `submit_answer` or `session_status` reports `coverage.shouldExtractMilestone === true`, when the lesson concludes, or when the learner clicks **Extract to Graph** in the Lesson Plan panel:

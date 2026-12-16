@@ -20,16 +20,22 @@ export function resolveDataDir(): string {
 
 export function getDataPaths(dataRoot: string = resolveDataDir()) {
 	const graphDir = path.join(dataRoot, "graph");
+	const cognitiveDir = path.join(dataRoot, "cognitive");
 	return {
 		root: ROOT,
 		data: dataRoot,
 		sessions: path.join(dataRoot, "sessions"),
 		graph: graphDir,
+		cognitive: cognitiveDir,
 		ledgerFiles: {
 			nodes: path.join(graphDir, "nodes.jsonl"),
 			chains: path.join(graphDir, "chains.jsonl"),
 			sessions: path.join(graphDir, "sessions.jsonl"),
 			coverage: path.join(graphDir, "coverage.jsonl"),
+		},
+		cognitiveFiles: {
+			evidence: path.join(cognitiveDir, "evidence.jsonl"),
+			misconceptions: path.join(cognitiveDir, "misconceptions.jsonl"),
 		},
 		sourcesFile: path.join(graphDir, "sources.json"),
 		sourceOrganizationFile: path.join(graphDir, "source-organization.json"),

@@ -46,6 +46,40 @@ interface SourceDirectory {
 	sources: SourceEntry[];
 }
 
+interface NodeCognitiveOverlay {
+	status: "unassessed" | "misconception" | "fragile" | "due" | "mastered";
+	mastery: number;
+	retrievability: number | null;
+	effectiveMastery: number;
+	isDue: boolean;
+	overdueDays: number;
+	dueAt: string | null;
+	stabilityDays: number;
+	reps: number;
+	lapses: number;
+	implicitReviews: number;
+	lastImplicitCreditFrom: string | null;
+	prerequisiteReady: boolean;
+	weakPrerequisites: string[];
+	activeMisconceptions: Array<{
+		id: string;
+		wrongBelief: string;
+		correction: string;
+		severity: string;
+		status: string;
+	}>;
+}
+
+interface CognitiveSummaryOverlay {
+	totalNodes: number;
+	masteredCount: number;
+	dueCount: number;
+	fragileCount: number;
+	unassessedCount: number;
+	activeMisconceptionsCount: number;
+	dueNodeIds: string[];
+}
+
 interface SnapshotPayload {
 	snapshot?: {
 		nodes: GraphNodeItem[];
@@ -59,6 +93,8 @@ interface SnapshotPayload {
 		positions?: Record<string, { x: number; y: number }>;
 	};
 	sourceDirectory?: SourceDirectory;
+	cognitive?: Record<string, NodeCognitiveOverlay>;
+	cognitiveSummary?: CognitiveSummaryOverlay;
 	query?: string;
 	sourceId?: string;
 }
@@ -176,6 +212,35 @@ const EXTRA_CSS = `
   color: var(--lh-ok);
   font-size: 12.5px;
   font-weight: 500;
+}
+.lh-cog-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.lh-cog-stat {
+  border: 1px solid var(--lh-border);
+  border-radius: 6px;
+  background: var(--lh-bg);
+  padding: 6px 8px;
+}
+.lh-cog-stat .k {
+  font-size: 10.5px;
+  color: var(--lh-fg-muted);
+}
+.lh-cog-stat .v {
+  font-size: 13px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+.lh-mc-card {
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: var(--lh-err-bg);
+  border-radius: 6px;
+  padding: 7px 9px;
+  font-size: 12px;
+  line-height: 1.45;
+  margin-top: 4px;
 }
 `;
 
@@ -502,12 +567,39 @@ function renderGraphSvg(
 			}
 			const isSel = selectedNodeId === n.id;
 			const isChecked = checkedNodeIds.has(n.id);
+			const cog = payload?.cognitive?.[n.id];
 			const label = n.name.length > 26 ? `${n.name.slice(0, 24)}…` : n.name;
-			const stroke = isSel ? "#2563eb" : isChecked ? "#16a34a" : "var(--lh-fg)";
-			const fill = isSel ? "#2563eb" : isChecked ? "rgba(22,163,74,0.22)" : "var(--lh-bg)";
+			let stroke = "var(--lh-fg)";
+			let fill = "var(--lh-bg)";
+			if (cog) {
+				if (cog.status === "mastered") {
+					stroke = "#16a34a";
+					fill = "rgba(22,163,74,0.18)";
+				} else if (cog.status === "due") {
+					stroke = "#d97706";
+					fill = "rgba(217,119,6,0.20)";
+				} else if (cog.status === "misconception") {
+					stroke = "#dc2626";
+					fill = "rgba(220,38,38,0.22)";
+				} else if (cog.status === "fragile") {
+					stroke = "#ea580c";
+					fill = "rgba(234,88,12,0.14)";
+				}
+			}
+			if (isChecked) {
+				stroke = "#16a34a";
+				fill = "rgba(22,163,74,0.28)";
+			}
+			if (isSel) {
+				stroke = "#2563eb";
+				fill = "#2563eb";
+			}
+			const cogTip = cog
+				? ` · BKT ${Math.round(cog.mastery * 100)}%${cog.retrievability !== null ? ` · R ${Math.round(cog.retrievability * 100)}%` : ""} (${cog.status})`
+				: "";
 			return `<g class="g-node" data-id="${escapeHtml(n.id)}" style="cursor:grab" transform="translate(${p.x},${p.y})">
-        <title>${escapeHtml(n.name)}</title>
-        <circle r="${isSel ? 11 : 8.5}" fill="${fill}" stroke="${stroke}" stroke-width="${isSel || isChecked ? 2.4 : 1.8}" />
+        <title>${escapeHtml(n.name + cogTip)}</title>
+        <circle r="${isSel ? 11 : 8.5}" fill="${fill}" stroke="${stroke}" stroke-width="${isSel || isChecked || (cog && cog.status !== "unassessed") ? 2.4 : 1.8}" />
         <text y="22" text-anchor="middle" fill="var(--lh-fg)" font-size="11" font-weight="600">${escapeHtml(label)}</text>
       </g>`;
 		})
@@ -745,6 +837,47 @@ function render(): void {
 			const nodeSrcs = (snap?.nodeSessions[selectedNode.id] ?? []).map(
 				(sid) => sourceLabelOf.get(sid) ?? sid,
 			);
+			const nodeCog = payload?.cognitive?.[selectedNode.id];
+			const dueText = !nodeCog || !nodeCog.dueAt
+				? t.unscheduled
+				: nodeCog.isDue
+					? t.dueNow
+					: t.dueInDays(Math.max(0.1, (Date.parse(nodeCog.dueAt) - Date.now()) / 86_400_000));
+			const cogBadgeCls =
+				nodeCog?.status === "mastered"
+					? "ok"
+					: nodeCog?.status === "due" || nodeCog?.status === "fragile"
+						? "warn"
+						: nodeCog?.status === "misconception"
+							? "err"
+							: "";
+			const cognitiveBlockHtml = nodeCog
+				? `<div class="lh-cog-grid">
+            <div class="lh-cog-stat"><div class="k">${escapeHtml(t.masteryLabel)}</div><div class="v">${Math.round(nodeCog.mastery * 100)}%</div></div>
+            <div class="lh-cog-stat"><div class="k">${escapeHtml(t.retentionLabel)}</div><div class="v">${nodeCog.retrievability === null ? "—" : `${Math.round(nodeCog.retrievability * 100)}%`}</div></div>
+            <div class="lh-cog-stat"><div class="k">${escapeHtml(t.dueLabel)}</div><div class="v">${escapeHtml(dueText)}</div></div>
+          </div>
+          ${
+						nodeCog.implicitReviews > 0
+							? `<div class="lh-muted" style="font-size:11.5px">${escapeHtml(t.fireCreditLabel(nodeCog.implicitReviews))}</div>`
+							: ""
+					}
+          ${
+						nodeCog.weakPrerequisites.length > 0
+							? `<div><span class="lh-label">${escapeHtml(t.weakPrereqsLabel)}</span><div class="lh-muted">${nodeCog.weakPrerequisites.map((pid) => `<span class="lh-chain-link" data-jump="${escapeHtml(pid)}">${escapeHtml(nameOf.get(pid) ?? pid)}</span>`).join(" · ")}</div></div>`
+							: ""
+					}
+          ${
+						nodeCog.activeMisconceptions.length > 0
+							? `<div><span class="lh-label">${escapeHtml(t.misconceptionsLabel)}</span>${nodeCog.activeMisconceptions
+									.map(
+										(m) =>
+											`<div class="lh-mc-card"><div><strong>✗</strong> ${escapeHtml(m.wrongBelief)}</div><div><strong>✓</strong> ${escapeHtml(m.correction)}</div></div>`,
+									)
+									.join("")}</div>`
+							: ""
+					}`
+				: "";
 			const confirmHtml =
 				confirmDeleteNodeId === selectedNode.id
 					? `<div class="lh-confirm-box">
@@ -758,7 +891,10 @@ function render(): void {
 
 			inspectorBody = `
         <div class="lh-between">
-          <span class="lh-badge accent">${escapeHtml(selectedNode.id)}</span>
+          <div class="lh-row">
+            <span class="lh-badge accent">${escapeHtml(selectedNode.id)}</span>
+            ${nodeCog ? `<span class="lh-badge ${cogBadgeCls}">${escapeHtml(t.cogStatusLabel(nodeCog.status))}</span>` : ""}
+          </div>
           <div class="lh-row">
             <button id="g-del-node" class="lh-btn sm danger">${escapeHtml(t.deleteBtn)}</button>
             <button id="g-back" class="lh-btn sm">${escapeHtml(t.backToList)}</button>
@@ -766,6 +902,7 @@ function render(): void {
         </div>
         ${confirmHtml}
         <h4 class="lh-title">${escapeHtml(selectedNode.name)}</h4>
+        ${cognitiveBlockHtml}
         ${renderMarkdownAndMath(selectedNode.statement)}
         ${
 					selectedNode.aliases.length > 0
@@ -809,10 +946,23 @@ function render(): void {
         ${shown
 					.map((n) => {
 						const checked = checkedNodeIds.has(n.id);
+						const cog = payload?.cognitive?.[n.id];
+						const cogPillCls =
+							cog?.status === "mastered"
+								? "ok"
+								: cog?.status === "due" || cog?.status === "fragile"
+									? "warn"
+									: cog?.status === "misconception"
+										? "err"
+										: "";
+						const cogPill =
+							cog && cog.status !== "unassessed"
+								? `<span class="lh-badge ${cogPillCls}" style="margin-left:6px;font-size:10.5px">${Math.round(cog.mastery * 100)}%${cog.retrievability !== null ? ` · R ${Math.round(cog.retrievability * 100)}%` : ""}</span>`
+								: "";
 						return `<div class="lh-list-item ${checked ? "active" : ""}">
               <input type="checkbox" class="g-check" data-id="${escapeHtml(n.id)}" ${checked ? "checked" : ""} style="margin-top:3px">
               <div class="lh-item-main g-item" data-id="${escapeHtml(n.id)}">
-                <strong>${escapeHtml(n.name)}</strong>
+                <div><strong>${escapeHtml(n.name)}</strong>${cogPill}</div>
                 <div class="lh-muted">${escapeHtml(n.statement.slice(0, 120))}${n.statement.length > 120 ? "…" : ""}</div>
               </div>
             </div>`;
@@ -897,14 +1047,27 @@ function render(): void {
       ${sourcesHtml}`;
 	}
 
+	const cogSum = payload?.cognitiveSummary;
+	const dueNodeIds = cogSum?.dueNodeIds ?? [];
+
 	root.innerHTML = `
     <div class="lh-card">
       <div class="lh-between">
         <div>
           <h3 class="lh-title">${escapeHtml(t.graphTitle)}</h3>
           <div class="lh-muted">${escapeHtml(t.graphStats(allProps.length, (snap?.chains ?? []).length, sourcesList.length))}</div>
+          ${
+						cogSum && cogSum.totalNodes > 0
+							? `<div class="lh-muted" style="font-size:11.5px;margin-top:2px">${escapeHtml(t.cognitiveStatsLine(cogSum.masteredCount, cogSum.dueCount, cogSum.fragileCount, cogSum.activeMisconceptionsCount))}</div>`
+							: ""
+					}
         </div>
         <div class="lh-row">
+          ${
+						dueNodeIds.length > 0 && practiceTargetIds.length === 0
+							? `<button id="g-practice-due" class="lh-btn sm primary">${escapeHtml(t.practiceDue(dueNodeIds.length))}</button>`
+							: ""
+					}
           ${
 						practiceTargetIds.length > 0
 							? `<button id="g-practice" class="lh-btn sm primary">${escapeHtml(t.practiceSelected(practiceTargetIds.length))}</button>`
@@ -951,6 +1114,10 @@ function render(): void {
 	const pracBtn = document.getElementById("g-practice");
 	if (pracBtn) {
 		pracBtn.onclick = () => void startPracticeForIds(practiceTargetIds);
+	}
+	const pracDueBtn = document.getElementById("g-practice-due");
+	if (pracDueBtn) {
+		pracDueBtn.onclick = () => void startPracticeForIds(dueNodeIds.slice(0, 12));
 	}
 
 	const sInput = document.getElementById("g-search") as HTMLInputElement;

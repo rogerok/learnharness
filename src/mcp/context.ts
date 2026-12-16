@@ -1,5 +1,6 @@
 import { resolveDataDir } from "../config.ts";
-import type { GraphStore, SourceOrganizationStore } from "../core/ports.ts";
+import type { CognitiveStore, GraphStore, SourceOrganizationStore } from "../core/ports.ts";
+import { createCognitiveStore } from "../store/cognitive.ts";
 import { createGraphStore } from "../store/graph.ts";
 import { createSessionStore, type SessionStore } from "../store/sessions.ts";
 import { createSourceOrganizationStore } from "../store/source-organization.ts";
@@ -9,6 +10,7 @@ export interface McpServerContext {
 	sessionStore: SessionStore;
 	graphStore: GraphStore;
 	sourceOrganizationStore: SourceOrganizationStore;
+	cognitiveStore: CognitiveStore;
 }
 
 export function createServerContext(dataRoot: string = resolveDataDir()): McpServerContext {
@@ -17,5 +19,6 @@ export function createServerContext(dataRoot: string = resolveDataDir()): McpSer
 		sessionStore: createSessionStore(dataRoot),
 		graphStore: createGraphStore(dataRoot),
 		sourceOrganizationStore: createSourceOrganizationStore(dataRoot),
+		cognitiveStore: createCognitiveStore(dataRoot),
 	};
 }
